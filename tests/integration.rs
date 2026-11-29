@@ -566,7 +566,7 @@ fn go_version_comes_from_build_info_not_the_first_match() {
 }
 
 #[test]
-fn detect_garble_exit_codes_separate_clean_from_error() {
+fn detect_garble_exits_0_clean_1_garbled_3_error() {
     let unstrip = env!("CARGO_BIN_EXE_unstrip");
     let code = |path: &std::path::Path| {
         std::process::Command::new(unstrip)
@@ -586,10 +586,10 @@ fn detect_garble_exit_codes_separate_clean_from_error() {
         "a file that is not a binary is an error"
     );
     if let Some(path) = fixture("hello.linux-amd64.stripped") {
-        assert_eq!(code(&path), Some(1), "a clean binary");
+        assert_eq!(code(&path), Some(0), "a clean binary");
     }
     if let Some(path) = fixture("gtest.garbled.stripped") {
-        assert_eq!(code(&path), Some(0), "a garbled binary");
+        assert_eq!(code(&path), Some(1), "a garbled binary");
     }
 }
 

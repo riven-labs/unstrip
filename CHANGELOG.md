@@ -182,6 +182,12 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- Breaking for scripts: `--detect-garble` exits 0 for a clean binary and 1
+  for a garbled one, the reverse of 2.1. 2 (indeterminate) and 3 (the file
+  does not read as a Go binary) stay. A clean binary is a success, as a CI
+  gate expects, and a script that tested for 0 to find garble tests for 1.
+  `garble::GarbleAssessment::exit_code` returns the same values. `--info`
+  gives the same verdict and still exits 0.
 - `funcsig::Prototype::receiver` is a `funcsig::Receiver`: the receiver's
   type, an itab slot's data word, or none for a function.
   `export::Export::signatures` maps PCs to `funcsig::FunctionSignature`.

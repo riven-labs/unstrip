@@ -126,7 +126,7 @@ garble:        garbled (confidence 1.00)
 ...
 ```
 
-The verdict is the one `--detect-garble` gives, which adds exit-code semantics (0 garbled, 1 clean, 2 indeterminate, 3 error). A file with no Go metadata gets the reason instead of a bare error:
+The verdict is the one `--detect-garble` gives, which adds exit-code semantics (0 clean, 1 garbled, 2 indeterminate, 3 error). A file with no Go metadata gets the reason instead of a bare error:
 
 ```
 $ unstrip ./triage.upx --info

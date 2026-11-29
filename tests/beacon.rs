@@ -164,3 +164,25 @@ fn itab_reachability_does_not_count_the_itab_table() {
         assert_eq!(reached.len(), itabs.len() - 1, "{name}");
     }
 }
+
+#[test]
+fn detect_garble_exit_code_and_info_give_one_verdict() {
+    for name in BUILDS {
+        let Some(path) = fixture(name) else {
+            continue;
+        };
+        let path = path.to_str().unwrap();
+        let (code, json) = unstrip(&[path, "--detect-garble", "--format", "json"]);
+        let detect: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let (info_code, json) = unstrip(&[path, "--info", "--format", "json"]);
+        let info: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let verdict = detect["verdict"].as_str().expect("verdict");
+        assert_eq!(info["garble"]["verdict"], verdict, "{name}");
+        assert_eq!(info_code, Some(0), "{name}: --info succeeds either way");
+        let want = match name.contains("garbled") {
+            true => ("garbled", Some(1)),
+            false => ("clean", Some(0)),
+        };
+        assert_eq!((verdict, code), want, "{name}");
+    }
+}

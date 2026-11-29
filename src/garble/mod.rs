@@ -252,13 +252,13 @@ pub enum Verdict {
 
 impl GarbleAssessment {
     /// Exit code for `--detect-garble`:
-    ///   0 = garbled, 1 = clean, 2 = indeterminate. CI scripts gate on
+    ///   0 = clean, 1 = garbled, 2 = indeterminate. CI scripts gate on
     /// these and the values are part of the public contract. The CLI exits 3
     /// when it cannot read the binary at all.
     pub fn exit_code(&self) -> i32 {
         match self.verdict {
-            Verdict::Garbled => 0,
-            Verdict::Clean => 1,
+            Verdict::Clean => 0,
+            Verdict::Garbled => 1,
             Verdict::Indeterminate => 2,
         }
     }
@@ -740,7 +740,7 @@ mod tests {
         let a = assess(&funcs, Some("go1.22.2"), /* magic_is_official */ false);
         assert_eq!(a.verdict, Verdict::Garbled);
         assert_eq!(a.confidence, 1.0);
-        assert_eq!(a.exit_code(), 0);
+        assert_eq!(a.exit_code(), 1);
         let magic = a.signals.iter().find(|s| s.id == "pclntab.magic").unwrap();
         assert!(magic.fired, "magic signal must have fired");
     }
@@ -750,7 +750,7 @@ mod tests {
         let funcs = synthetic_normal(60);
         let a = assess(&funcs, Some("go1.22.2"), true);
         assert_eq!(a.verdict, Verdict::Clean);
-        assert_eq!(a.exit_code(), 1);
+        assert_eq!(a.exit_code(), 0);
     }
 
     #[test]
@@ -762,7 +762,7 @@ mod tests {
         let a = assess(&funcs, None, true);
         assert_eq!(a.verdict, Verdict::Garbled);
         assert!(a.confidence >= 0.75);
-        assert_eq!(a.exit_code(), 0);
+        assert_eq!(a.exit_code(), 1);
     }
 
     #[test]
