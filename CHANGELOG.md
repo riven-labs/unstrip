@@ -288,6 +288,14 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- An interface that holds another package's unexported method lost that
+  package's qualifier when `types::TypeNames` rebuilt its name
+  (`interface { l6YEa0_I.i4PgAHAjW(...) }` came out without `l6YEa0_I.`).
+  The method's package path is read from its name
+  (`types::InterfaceMethod::pkg_path`), and the qualifier is written as the
+  compiler writes it, by package name, which garble hashes apart from the
+  path. Seen on a garble v0.18.0, Go 1.27.1 386 build; text output of plain
+  builds is unchanged.
 - README and USAGE said `--diff` paired what names left by masked code;
   the command gave the matcher no code, so it paired by name alone. The
   README's sample output came from no build in the repository; it now

@@ -28,6 +28,9 @@ pub struct TypeNames<'a> {
     /// Unnamed types that mention a qualified type somewhere inside, so
     /// their stored name would hide the path.
     rebuilt: HashSet<u64>,
+    /// Package name by import path, from the named types in the set: the
+    /// text before the dot of `fIJ8xgo2uf.aZ6FN0` for its `pkg_path`.
+    package_names: HashMap<&'a str, &'a str>,
 }
 
 impl<'a> TypeNames<'a> {
@@ -49,10 +52,21 @@ impl<'a> TypeNames<'a> {
             .map(|t| t.addr)
             .collect();
 
+        let mut package_names: HashMap<&str, &str> = HashMap::new();
+        for t in types.iter().filter(|t| t.named && !t.pkg_path.is_empty()) {
+            let head = t.name.split('[').next().unwrap_or(&t.name);
+            if let Some(dot) = head.find('.') {
+                package_names
+                    .entry(t.pkg_path.as_str())
+                    .or_insert(&t.name[..dot]);
+            }
+        }
+
         let mut names = TypeNames {
             by_addr,
             qualified,
             rebuilt: HashSet::new(),
+            package_names,
         };
         if !names.qualified.is_empty() {
             let mut memo = HashMap::new();
@@ -216,6 +230,19 @@ impl<'a> TypeNames<'a> {
                 for (i, method) in methods.iter().enumerate() {
                     if i > 0 {
                         out.push_str("; ");
+                    }
+                    if !method.pkg_path.is_empty() {
+                        // The compiler's string (`Type.String`, fmtGo mode)
+                        // writes the package by its name, which garble hashes
+                        // apart from the path. Without a named type to tell
+                        // it, the last path element is Go's default name.
+                        let path = method.pkg_path.as_str();
+                        let package = match self.package_names.get(path) {
+                            Some(package) => package,
+                            None => path.rsplit('/').next().unwrap_or(path),
+                        };
+                        out.push_str(package);
+                        out.push('.');
                     }
                     out.push_str(&method.name);
                     self.write_signature(method.typ, out, depth);
@@ -498,6 +525,7 @@ mod tests {
                 methods: vec![InterfaceMethod {
                     name: "Lock".into(),
                     typ: 17,
+                    pkg_path: String::new(),
                 }],
             },
         ));
@@ -584,6 +612,29 @@ mod tests {
             KindName::Interface,
             KindData::Interface { methods: vec![] },
         ));
+        // An unexported method of another package carries that package's
+        // path, and the compiler writes it before the name.
+        types.push(func(31, "func()", &[], &[], false));
+        types.push(unnamed(
+            32,
+            "interface { Read([]uint8); poll.m() }",
+            KindName::Interface,
+            KindData::Interface {
+                methods: vec![
+                    InterfaceMethod {
+                        name: "Read".into(),
+                        typ: 33,
+                        pkg_path: String::new(),
+                    },
+                    InterfaceMethod {
+                        name: "m".into(),
+                        typ: 31,
+                        pkg_path: "internal/poll".into(),
+                    },
+                ],
+            },
+        ));
+        types.push(func(33, "func([]uint8)", &[4], &[], false));
         let mut names = TypeNames::new(&types);
         names.rebuilt = types.iter().filter(|t| !t.named).map(|t| t.addr).collect();
         for t in types.iter().filter(|t| !t.named) {

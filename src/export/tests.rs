@@ -60,6 +60,7 @@ fn universe(ps: u64) -> Vec<Type> {
                 methods: vec![InterfaceMethod {
                     name: "Error".to_string(),
                     typ: 0,
+                    pkg_path: String::new(),
                 }],
             },
             ..scalar(0x50, "error", KindName::Interface, 2 * ps)

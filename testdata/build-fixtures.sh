@@ -353,6 +353,13 @@ if command -v "$GARBLE" >/dev/null 2>&1 && [ -d beacon ]; then
     (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../beacon.garbled.linux-amd64.stripped .)
     echo "building beacon.garbled-tiny.linux-amd64.stripped"
     (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" -literals -tiny build -ldflags='-s -w' -o ../beacon.garbled-tiny.linux-amd64.stripped .)
+    # 386 and typeid. Built with garble v0.18.0 on Go 1.27.1, the 386 beacon
+    # has interfaces holding another package's unexported method, which the
+    # type's string names by the package's hashed name, not its hashed path.
+    echo "building beacon.garbled.linux-386.stripped"
+    (cd beacon && GOOS=linux GOARCH=386 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../beacon.garbled.linux-386.stripped .)
+    echo "building typeid.garbled.linux-amd64.stripped"
+    (cd typeid && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../typeid.garbled.linux-amd64.stripped .)
     # Two seeds of one build, for --diff: every hashed name differs between them.
     for arch in amd64 arm64; do
         for seed in 1:AAAAAAAAAAE 2:AAAAAAAAAAI; do

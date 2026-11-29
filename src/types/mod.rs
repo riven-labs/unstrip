@@ -203,6 +203,12 @@ pub enum KindData {
 pub struct InterfaceMethod {
     pub name: String,
     pub typ: u64,
+    /// Import path of the package an unexported method belongs to, when it is
+    /// not the interface's own (an interface that embeds another package's
+    /// interface). The type's string names that package before the method:
+    /// `interface { Read([]uint8) (int, error); poll.m() }`. Empty otherwise.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pkg_path: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -973,6 +979,28 @@ fn read_tag(bin: &GoBinary, md: &ModuleData, addr: u64) -> Option<String> {
     std::str::from_utf8(bytes).ok().map(str::to_string)
 }
 
+/// The package path a `Name` at `addr` carries: with flag bit 2 set, a
+/// `NameOff` to the path follows the name and its tag (`name.pkgPath` in
+/// reflect). The compiler sets it on an unexported field or method whose
+/// package is not its type's. None when the flag is clear or the path does
+/// not read.
+fn read_name_pkg_path(bin: &GoBinary, md: &ModuleData, addr: u64) -> Option<String> {
+    let header = bin.read_at_addr(addr, 1 + 10)?;
+    let flag_byte = header[0];
+    if flag_byte & (1 << 2) == 0 {
+        return None;
+    }
+    let (name_len, name_len_bytes) = read_name_len(&header[1..], md.name_enc)?;
+    let mut end = addr + 1 + name_len_bytes as u64 + name_len;
+    if flag_byte & (1 << 1) != 0 {
+        let (tag_len, tag_len_bytes) = read_name_len(bin.read_at_addr(end, 10)?, md.name_enc)?;
+        end += tag_len_bytes as u64 + tag_len;
+    }
+    let off = bin.read_at_addr(end, 4)?;
+    let off = i32::from_le_bytes([off[0], off[1], off[2], off[3]]);
+    read_name(bin, md, md.types.wrapping_add(off as i64 as u64)).ok()
+}
+
 /// InterfaceType extra layout (after _type header):
 ///   pkgPath Name (1 ptr = 8 bytes)
 ///   methods slice header (data, len, cap = 24 bytes)
@@ -1003,9 +1031,11 @@ fn decode_interface(bin: &GoBinary, md: &ModuleData, extra_addr: u64) -> Result<
         let name_addr = md.types.wrapping_add(name_off as i64 as u64);
         let typ_addr = md.types.wrapping_add(typ_off as i64 as u64);
         let name = read_name(bin, md, name_addr).unwrap_or_else(|_| format!("method{i}"));
+        let pkg_path = read_name_pkg_path(bin, md, name_addr).unwrap_or_default();
         methods.push(InterfaceMethod {
             name,
             typ: typ_addr,
+            pkg_path,
         });
     }
     Ok(KindData::Interface { methods })
