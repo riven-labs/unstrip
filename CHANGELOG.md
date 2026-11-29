@@ -9,6 +9,22 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- Python bindings, the `unstrip` package for PyPI (`python/`, built with
+  pyo3 and maturin, MIT or Apache-2.0, the standard library table and its
+  NOTICE included). `unstrip.open(path)` and `unstrip.parse(data)` read a
+  binary; its methods return what the CLI's modes print, as frozen objects
+  with type hints (a stub and `py.typed`): `functions()` with entry, end,
+  file, line and the signature with its source, `pc_location(pc)` with every
+  frame, `types()` with Go-syntax names, kind, size, package path, fields and
+  methods, `itabs()`, `buildinfo()`, `info()` (the `--info` summary),
+  `strings()` (literals with their uses), `garble()` and `reflect_names()`;
+  `unstrip.diff(old, new)` pairs two builds. A file that does not read raises
+  `unstrip.UnstripError` with the reason the CLI gives. One abi3 wheel per
+  platform for CPython 3.9 and newer: Linux x86_64 and aarch64 (manylinux),
+  macOS arm64, Windows x86_64, and a source distribution. CI builds the wheel
+  and runs the pytest suite on Python 3.9 and 3.14; the release workflow
+  builds the wheels and publishes them to PyPI through trusted publishing once
+  it is set up (CONTRIBUTING.md says how).
 - Standard library functions get the signature their Go release declares,
   parameter names included, free functions too: `fmt.Sprintf(format
   string, a ...any) string  (stdlib go1.26.0)`. The table,

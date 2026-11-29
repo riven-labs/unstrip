@@ -29,6 +29,30 @@ unstrip ./bin --format ghidra > apply.py    # Python script for Ghidra Script Ma
 
 `unstrip -h` prints a one-screen cheat sheet. `unstrip --help` lists every flag grouped by section. The full reference with one paragraph per flag lives in [docs/USAGE.md](./docs/USAGE.md).
 
+## Python
+
+```
+pip install unstrip
+```
+
+The `unstrip` package on PyPI wraps the same library: open a binary, read its functions, PC locations, types, itabs, build info, `--info` triage, string literals, garble verdict and reflected names, and diff two builds, as plain objects with type hints. CPython 3.9 and newer; wheels for Linux x86_64 and aarch64, macOS arm64 and Windows x86_64.
+
+```python
+import unstrip
+
+binary = unstrip.open("beacon")
+for f in binary.functions():
+    if f.name in ("main.(*Beacon).seal", "fmt.Sprintf"):
+        print(f"{f.entry:#x}  {f.name}{f.signature}  ({f.signature_source})")
+```
+
+```
+0x4d7520  fmt.Sprintf(format string, a ...any) string  (stdlib)
+0x633800  main.(*Beacon).seal(_0 []uint8) ([]uint8, error)  (reflection)
+```
+
+[python/README.md](./python/README.md) covers the rest of the API.
+
 ## Why unstrip
 
 Signatures attached to recovered functions. Methods get a Go-syntax signature from the binary's method tables where the linker kept the method's func type; Go keeps the parameter types but not their names, so a method reads `os.(*File).Write(_0 []uint8) (int, error)`. Standard library functions, free functions included, get the signature their Go release declares, with parameter names, from a table built from the Go API snapshots Ghidra ships (Go 1.15 to 1.26), marked `(stdlib go1.N.P)`. Free functions outside the standard library get none: the binary has no record of their signatures. Signatures show in the default listing, in `--addr` lookups, and in the Ghidra/IDA/Binja exporter comments. IDA applies reflection prototypes to methods too; GoReSym, gore, and redress do not attach signatures to functions (see [COMPARISON.md](./COMPARISON.md)).

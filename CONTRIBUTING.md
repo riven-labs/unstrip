@@ -51,6 +51,28 @@ GHIDRA_INSTALL_DIR=/path/to/ghidra_12.2_PUBLIC cargo test -p unstrip-stdlib
 
 The generator lives in `tools/stdlib-sigs` and is not published. The test checks that the table is the generator's output for the Ghidra installation in `GHIDRA_INSTALL_DIR`; without it, it checks the table against the digest in its header. Update the release range in the READMEs and `unstrip-stdlib/NOTICE` when the Ghidra version changes. unstrip and unstrip-stdlib share a version; the release workflow publishes unstrip-stdlib first. Run `cargo test -p unstrip --no-default-features` too: unstrip must build without the table.
 
+## Python bindings
+
+`python/` holds the Python package: a pyo3 crate (`unstrip-python`, a workspace member that is not published to crates.io), the package directory `python/unstrip/` with its type stub, the tests, and the README that is the PyPI page. `pyproject.toml` at the repository root builds it with maturin. To work on it, in a virtual environment with Python 3.9 or newer:
+
+```
+pip install maturin pytest
+maturin develop
+pytest
+```
+
+`pytest` reads the fixtures in `testdata/` and skips the tests whose fixture is not built. `pip install .` builds and installs the wheel the way an install from the source distribution does. A new method or class goes in `python/src/`, in the stub `python/unstrip/__init__.pyi`, and in `python/unstrip/__init__.py`; `python -m mypy.stubtest unstrip` checks that the stub and the module agree. The package version is `python/Cargo.toml`'s; it moves with unstrip's, along with the `=` pin on unstrip there.
+
+### Publishing to PyPI
+
+The release workflow builds abi3 wheels for Linux x86_64 and aarch64 (manylinux), macOS arm64 and Windows x86_64, and the source distribution, on every run. It publishes them with PyPI trusted publishing, so no token is stored; until the setup below is done, the `publish to PyPI` job is skipped and the rest of the release runs as before. Once, on pypi.org and GitHub:
+
+1. On pypi.org, signed in as the account that will own the project: Account settings, Publishing, "Add a new pending publisher", GitHub tab. PyPI project name `unstrip`, owner `riven-labs`, repository name `unstrip`, workflow name `release.yml`, environment name `pypi`. The first publish creates the project; the pending publisher then becomes its trusted publisher.
+2. In the repository's settings on GitHub, Environments: create `pypi`. Required reviewers or a tag rule on it hold the upload until approved; the workflow creates the environment without them if it does not exist.
+3. In the repository's settings, Secrets and variables, Actions, Variables: add `PYPI_TRUSTED_PUBLISHING` with the value `true`.
+
+PyPI refuses a version it already has, so a release whose version is on PyPI fails that job; bump the version first.
+
 ## Before you open a PR
 
 Run the same checks CI runs:
@@ -60,7 +82,11 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --all-targets
 cargo test --all
+cargo test -p unstrip --no-default-features
+pytest
 ```
+
+`pytest` runs against the module `maturin develop` built; rebuild it after a change to the Rust code.
 
 If any fails locally, it will fail in CI.
 
