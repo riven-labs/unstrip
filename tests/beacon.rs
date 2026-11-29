@@ -221,3 +221,45 @@ fn reflect_relabel_names_types_and_degarble_is_its_deprecated_alias() {
     assert!(help.contains("--reflect-relabel") && !help.contains("--degarble"));
     assert!(help.contains("https://www.riven-labs.com/relift"));
 }
+
+#[test]
+fn a_method_has_a_signature_only_where_the_linker_kept_its_type() {
+    // *Beacon's method table lists Run and seal, but the linker writes a
+    // method's type only when that func type is in the binary for another
+    // reason. func([]uint8) ([]uint8, error) is (a field of the fips140
+    // ecdsa.Curve has that type); func(context.Context, int) error is not.
+    for name in BUILDS {
+        let Some(path) = fixture(name) else {
+            continue;
+        };
+        let bin = unstrip::GoBinary::open(&path).expect("open");
+        let md = unstrip::ModuleData::locate(&bin).expect("moduledata");
+        let all = unstrip::types::recover_all(&bin, &md).expect("types");
+        let beacon = all
+            .iter()
+            .filter(|t| t.name.starts_with("*main."))
+            .find(|t| t.methods.iter().any(|m| m.name == "Run"))
+            .unwrap_or_else(|| panic!("{name}: *main.Beacon"));
+        let run = beacon.methods.iter().find(|m| m.name == "Run").unwrap();
+        let seal = beacon.methods.iter().find(|m| m.name != "Run").unwrap();
+        assert!(run.typ.is_none(), "{name}: Run's type was dropped");
+        assert!(run.tfn.is_some(), "{name}: Run is called directly");
+        assert!(seal.typ.is_some(), "{name}: seal's type is kept");
+
+        // garble -tiny inlines seal into Run.
+        let (_, text) = unstrip(&[path.to_str().unwrap()]);
+        let receiver = format!("main.(*{}).", &beacon.name["*main.".len()..]);
+        let row = |method: &str| {
+            text.lines()
+                .find(|l| l.contains(&format!("{receiver}{method}")))
+                .map(str::to_string)
+        };
+        let run_row = row("Run").unwrap_or_else(|| panic!("{name}: Run row"));
+        assert!(!run_row.contains("Run("), "{name}: Run is bare");
+        if let Some(seal_row) = row(&seal.name) {
+            assert!(seal_row.contains("(_0 []uint8) ([]uint8, error)"), "{name}");
+        } else {
+            assert!(name.contains("tiny"), "{name}: seal row");
+        }
+    }
+}

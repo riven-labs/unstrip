@@ -314,6 +314,15 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   `deadlineExceededError` itab cleared, that itab is not. Library:
   `dataxref::referenced_itabs` and `dataxref::code_references`;
   `dataxref::referenced_addresses` still reads every data word.
+- The README said a method lists bare when the linker left out its type's
+  `_type` record. In the case an outside review reported, `(*Beacon).Run`
+  bare beside `(*Beacon).seal` with a signature, the type and its method
+  table are there and the table names both methods: what the linker leaves
+  out is the method's func type, which it writes only when that type is in
+  the binary anyway (always for a method called through an interface or
+  reflection, otherwise only when something else has the same signature).
+  The README, USAGE and `types::Method::typ` say so, and
+  `testdata/beacon` pins it.
 
 ## [2.1.0] - 2026-11-25
 

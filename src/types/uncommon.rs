@@ -43,8 +43,10 @@ const METHOD_SIZE: usize = 16;
 pub struct Method {
     pub name: String,
     /// The method's func type, without the receiver. None when the linker
-    /// dropped it (the method is never called through reflection or an
-    /// interface).
+    /// dropped it: it writes the type only when the func type is in the
+    /// binary anyway, which it always is for a method called through
+    /// reflection or an interface, and otherwise only when something else
+    /// in the program has the same signature.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typ: Option<u64>,
     /// Entry of the code an interface call reaches (`Ifn`). For a value
