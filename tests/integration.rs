@@ -1521,6 +1521,59 @@ fn diff_two_identical_rebuilds_yields_all_identical() {
 }
 
 #[test]
+fn diff_pairs_two_garble_seeds_by_code() {
+    for arch in ["amd64", "arm64"] {
+        let Some(p1) = fixture(&format!("beacon.garbled-seed1.linux-{arch}.stripped")) else {
+            continue;
+        };
+        let Some(p2) = fixture(&format!("beacon.garbled-seed2.linux-{arch}.stripped")) else {
+            continue;
+        };
+        let bin1 = GoBinary::open(&p1).expect("open old");
+        let pcln1 = Pclntab::parse(&bin1).expect("parse old");
+        let bin2 = GoBinary::open(&p2).expect("open new");
+        let pcln2 = Pclntab::parse(&bin2).expect("parse new");
+        let old_funcs = pcln1.functions().expect("old funcs");
+        let new_funcs = pcln2.functions().expect("new funcs");
+        let old_code = unstrip::diff::read_code(&bin1, &pcln1).expect("old code");
+        let new_code = unstrip::diff::read_code(&bin2, &pcln2).expect("new code");
+
+        let by_name = unstrip::diff::compute(&old_funcs, &new_funcs, None, None);
+        let report = unstrip::diff::pair(
+            unstrip::diff::Build::new(&old_funcs).with_code(&old_code),
+            unstrip::diff::Build::new(&new_funcs).with_code(&new_code),
+        );
+
+        let paired = report.identical + report.moved + report.renamed;
+        let paired_by_name = by_name.identical + by_name.moved + by_name.renamed;
+        assert!(report.code_compared);
+        assert!(
+            paired >= report.old_total * 85 / 100,
+            "{arch}: a seed changes names, not code, so most functions pair; got {paired} of {}",
+            report.old_total,
+        );
+        assert!(
+            paired > paired_by_name + report.old_total / 4,
+            "{arch}: the code passes pair what the names cannot ({paired} vs {paired_by_name})",
+        );
+        assert!(
+            report.added + report.removed <= report.old_total / 100,
+            "{arch}: the same source adds and removes almost nothing; got +{} -{}",
+            report.added,
+            report.removed,
+        );
+        let mut seen = std::collections::HashSet::new();
+        for p in report.pairings.iter().filter(|p| p.method.is_some()) {
+            assert!(
+                seen.insert(p.new_addr),
+                "{arch}: 0x{:x} paired twice",
+                p.new_addr.unwrap_or(0),
+            );
+        }
+    }
+}
+
+#[test]
 fn xrefs_finds_main_main_callees() {
     // Every real binary's main.main calls at least a few other functions.
     // If the CALL scanner returns zero edges from main.main, it's broken.

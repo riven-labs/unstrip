@@ -94,7 +94,7 @@ struct Args {
     #[arg(long, value_name = "PATH", help_heading = "Analysis modes")]
     addr_file: Option<String>,
 
-    /// Compare against an older build; report added/removed/renamed.
+    /// Pair functions with an older build, across garble seeds too; report how.
     #[arg(long, value_name = "OLD_BINARY", help_heading = "Analysis modes")]
     diff: Option<PathBuf>,
 
@@ -107,7 +107,7 @@ struct Args {
     /// --reflect-names): mostly types, struct fields and methods reflection
     /// reaches. Hashed function names of user code and libraries are not in
     /// it and stay hashed; relift (https://www.riven-labs.com/relift)
-    /// recovers those. Applies to function, type, and itab output.
+    /// recovers those. Applies to function, type, itab and --diff output.
     #[arg(long, help_heading = "Mode modifiers")]
     reflect_relabel: bool,
 
@@ -1218,9 +1218,38 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let old_pcln = Pclntab::parse(&old_bin)?;
         let old_funcs = old_pcln.functions()?;
         let new_funcs = pcln.functions()?;
-        // unstrip matches by recovered name; code-signature rename detection lives
-        // in relift, so this CLI passes no signatures and pairs by name alone.
-        let report = unstrip::diff::compute(&old_funcs, &new_funcs, None, None);
+        // The code passes need both sides read; a build whose code is not
+        // read (an architecture without a scanner) pairs by name and address.
+        let code = match (
+            unstrip::diff::read_code(&old_bin, &old_pcln),
+            unstrip::diff::read_code(&bin, &pcln),
+        ) {
+            (Ok(old_code), Ok(new_code)) => Some((old_code, new_code)),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("unstrip: {e}; pairing by name and address only");
+                None
+            }
+        };
+        let reflect = match args.reflect_relabel {
+            true => (
+                unstrip::garble::recover_reflect_names(&old_bin),
+                unstrip::garble::recover_reflect_names(&bin),
+            ),
+            false => (None, None),
+        };
+        let mut old_build = unstrip::diff::Build::new(&old_funcs);
+        let mut new_build = unstrip::diff::Build::new(&new_funcs);
+        if let Some((old_code, new_code)) = &code {
+            old_build = old_build.with_code(old_code);
+            new_build = new_build.with_code(new_code);
+        }
+        if let Some(names) = &reflect.0 {
+            old_build = old_build.with_reflect_names(names);
+        }
+        if let Some(names) = &reflect.1 {
+            new_build = new_build.with_reflect_names(names);
+        }
+        let report = unstrip::diff::pair(old_build, new_build);
 
         if let Some(target) = &args.port_symbols {
             let t = match target.as_str() {
@@ -1245,38 +1274,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::to_writer_pretty(&mut out, &report)?;
                 writeln!(out)?;
             }
-            OutFormat::Text => {
-                writeln!(out, "old:        {} functions", report.old_total)?;
-                writeln!(out, "new:        {} functions", report.new_total)?;
-                writeln!(out)?;
-                writeln!(out, "identical:  {}", report.identical)?;
-                writeln!(out, "moved:      {} (same name, new address)", report.moved)?;
-                writeln!(
-                    out,
-                    "renamed:    {} (same code, different name)",
-                    report.renamed
-                )?;
-                writeln!(out, "added:      {} (in new, not in old)", report.added)?;
-                writeln!(out, "removed:    {} (in old, not in new)", report.removed)?;
-                writeln!(out)?;
-                if let Some(needle) = &args.filter {
-                    writeln!(out, "matching filter '{needle}':")?;
-                    for p in &report.pairings {
-                        let hit = p
-                            .old_name
-                            .as_deref()
-                            .map(|n| n.contains(needle))
-                            .unwrap_or(false)
-                            || p.new_name
-                                .as_deref()
-                                .map(|n| n.contains(needle))
-                                .unwrap_or(false);
-                        if hit {
-                            print_pairing(&mut out, p)?;
-                        }
-                    }
-                }
-            }
+            OutFormat::Text => write_diff(&mut out, &report, args.filter.as_deref())?,
             f => return Err(format!("--diff does not support --format {:?}", f).into()),
         }
         out.flush()?;
@@ -2002,42 +2000,155 @@ fn parse_pc(s: &str) -> Result<u64, Box<dyn std::error::Error>> {
     Ok(v)
 }
 
+fn write_diff<W: Write>(
+    w: &mut W,
+    report: &unstrip::diff::DiffReport,
+    filter: Option<&str>,
+) -> io::Result<()> {
+    use std::collections::BTreeMap;
+    use unstrip::diff::{Confidence, Method};
+
+    writeln!(w, "old:        {} functions", report.old_total)?;
+    writeln!(w, "new:        {} functions", report.new_total)?;
+    writeln!(w)?;
+    writeln!(w, "identical:  {}", report.identical)?;
+    writeln!(w, "moved:      {} (same name, new address)", report.moved)?;
+    writeln!(w, "renamed:    {} (paired, different name)", report.renamed)?;
+    writeln!(
+        w,
+        "ambiguous:  {} old, {} new (more than one candidate fits)",
+        report.ambiguous_old, report.ambiguous_new
+    )?;
+    writeln!(w, "added:      {} (in new, not in old)", report.added)?;
+    writeln!(w, "removed:    {} (in old, not in new)", report.removed)?;
+    writeln!(w)?;
+
+    let mut by_method: BTreeMap<Method, usize> = BTreeMap::new();
+    let mut by_confidence: BTreeMap<Confidence, usize> = BTreeMap::new();
+    for p in &report.pairings {
+        if let Some(method) = p.method {
+            *by_method.entry(method).or_insert(0) += 1;
+        }
+        if let Some(confidence) = p.confidence {
+            *by_confidence.entry(confidence).or_insert(0) += 1;
+        }
+    }
+    let methods: Vec<String> = by_method
+        .iter()
+        .map(|(m, n)| format!("{} {n}", method_label(*m)))
+        .collect();
+    writeln!(w, "paired by:  {}", methods.join(", "))?;
+    let confidences: Vec<String> = by_confidence
+        .iter()
+        .rev()
+        .map(|(c, n)| format!("{} {n}", confidence_label(*c)))
+        .collect();
+    writeln!(w, "confidence: {}", confidences.join(", "))?;
+    if !report.code_compared {
+        writeln!(
+            w,
+            "code:       not compared; paired by name and address only"
+        )?;
+    }
+
+    let Some(needle) = filter else {
+        return Ok(());
+    };
+    writeln!(w)?;
+    writeln!(w, "matching filter '{needle}':")?;
+    for p in &report.pairings {
+        let names = [
+            p.old_name.as_deref(),
+            p.new_name.as_deref(),
+            p.old_reflect_name.as_deref(),
+            p.new_reflect_name.as_deref(),
+        ];
+        if names.iter().flatten().any(|n| n.contains(needle)) {
+            print_pairing(w, p)?;
+        }
+    }
+    for group in &report.ambiguous {
+        let hit = group
+            .old
+            .iter()
+            .chain(&group.new)
+            .any(|f| f.name.contains(needle));
+        if !hit {
+            continue;
+        }
+        writeln!(
+            w,
+            "  ?  {} old, {} new ({})",
+            group.old.len(),
+            group.new.len(),
+            method_label(group.method)
+        )?;
+        for f in &group.old {
+            writeln!(w, "       old 0x{:x}  {}", f.addr, f.name)?;
+        }
+        for f in &group.new {
+            writeln!(w, "       new 0x{:x}  {}", f.addr, f.name)?;
+        }
+    }
+    Ok(())
+}
+
+fn method_label(method: unstrip::diff::Method) -> &'static str {
+    use unstrip::diff::Method;
+    match method {
+        Method::Name => "name",
+        Method::Address => "address",
+        Method::ReflectedName => "reflected name",
+        Method::Code => "code",
+        Method::Shape => "shape",
+        Method::CallGraph => "call graph",
+        _ => "other",
+    }
+}
+
+fn confidence_label(confidence: unstrip::diff::Confidence) -> &'static str {
+    use unstrip::diff::Confidence;
+    match confidence {
+        Confidence::High => "high",
+        Confidence::Medium => "medium",
+        Confidence::Low => "low",
+        _ => "other",
+    }
+}
+
 fn print_pairing<W: Write>(w: &mut W, p: &unstrip::diff::Pairing) -> io::Result<()> {
     use unstrip::diff::MatchKind;
+    let name = |name: Option<&str>, reflect: Option<&str>| match (name, reflect) {
+        (Some(name), Some(reflect)) => format!("{name} [{reflect}]"),
+        (Some(name), None) => name.to_string(),
+        _ => "?".to_string(),
+    };
+    let old_name = name(p.old_name.as_deref(), p.old_reflect_name.as_deref());
+    let new_name = name(p.new_name.as_deref(), p.new_reflect_name.as_deref());
+    let evidence = match (p.method, p.confidence) {
+        (Some(method), Some(confidence)) => format!(
+            "  ({}, {})",
+            method_label(method),
+            confidence_label(confidence)
+        ),
+        _ => String::new(),
+    };
+    let old_addr = p.old_addr.unwrap_or(0);
+    let new_addr = p.new_addr.unwrap_or(0);
     match p.kind {
-        MatchKind::Identical => writeln!(
-            w,
-            "  =  0x{:x}  {}",
-            p.old_addr.unwrap_or(0),
-            p.old_name.as_deref().unwrap_or("?")
-        ),
-        MatchKind::Moved => writeln!(
-            w,
-            "  M  0x{:x} -> 0x{:x}  {}",
-            p.old_addr.unwrap_or(0),
-            p.new_addr.unwrap_or(0),
-            p.old_name.as_deref().unwrap_or("?")
-        ),
+        MatchKind::Identical => writeln!(w, "  =  0x{old_addr:x}  {old_name}{evidence}"),
+        MatchKind::Moved => {
+            writeln!(
+                w,
+                "  M  0x{old_addr:x} -> 0x{new_addr:x}  {old_name}{evidence}"
+            )
+        }
         MatchKind::Renamed => writeln!(
             w,
-            "  R  0x{:x} -> 0x{:x}  {}  ->  {}",
-            p.old_addr.unwrap_or(0),
-            p.new_addr.unwrap_or(0),
-            p.old_name.as_deref().unwrap_or("?"),
-            p.new_name.as_deref().unwrap_or("?")
+            "  R  0x{old_addr:x} -> 0x{new_addr:x}  {old_name}  ->  {new_name}{evidence}"
         ),
-        MatchKind::Added => writeln!(
-            w,
-            "  +  0x{:x}  {}",
-            p.new_addr.unwrap_or(0),
-            p.new_name.as_deref().unwrap_or("?")
-        ),
-        MatchKind::Removed => writeln!(
-            w,
-            "  -  0x{:x}  {}",
-            p.old_addr.unwrap_or(0),
-            p.old_name.as_deref().unwrap_or("?")
-        ),
+        MatchKind::Added => writeln!(w, "  +  0x{new_addr:x}  {new_name}"),
+        MatchKind::Removed => writeln!(w, "  -  0x{old_addr:x}  {old_name}"),
         _ => writeln!(
             w,
             "  ?  {}",

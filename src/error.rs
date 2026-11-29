@@ -62,6 +62,9 @@ pub enum Error {
     #[error("xrefs: {0}")]
     Xrefs(String),
 
+    #[error("diff: {0}")]
+    Diff(String),
+
     /// The only pclntab found belongs to a Go program carried inside the file
     /// as data (a dropper's payload, an installer, an executable built with a
     /// Go binary in its resources), not to the file's own code. Reading it

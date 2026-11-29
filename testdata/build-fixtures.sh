@@ -353,6 +353,13 @@ if command -v "$GARBLE" >/dev/null 2>&1 && [ -d beacon ]; then
     (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../beacon.garbled.linux-amd64.stripped .)
     echo "building beacon.garbled-tiny.linux-amd64.stripped"
     (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" -literals -tiny build -ldflags='-s -w' -o ../beacon.garbled-tiny.linux-amd64.stripped .)
+    # Two seeds of one build, for --diff: every hashed name differs between them.
+    for arch in amd64 arm64; do
+        for seed in 1:AAAAAAAAAAE 2:AAAAAAAAAAI; do
+            echo "building beacon.garbled-seed${seed%%:*}.linux-$arch.stripped"
+            (cd beacon && GOOS=linux GOARCH=$arch CGO_ENABLED=0 "$GARBLE" -seed="${seed#*:}" build -ldflags='-s -w' -o "../beacon.garbled-seed${seed%%:*}.linux-$arch.stripped" .)
+        done
+    done
 fi
 
 echo "done. fixtures written to $(pwd)"
