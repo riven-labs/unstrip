@@ -126,7 +126,7 @@ garble:        garbled (confidence 1.00)
 ...
 ```
 
-garble keeps the original names of what reflection reads in a table: mostly types, struct fields and the methods reflection reaches. `--reflect-names` prints it and `--reflect-relabel` puts those names back in the function listing, `--types` and `--itabs`. Function names of user code and libraries are not in it and stay hashed. On a garble v0.14.2 build of `testdata/beacon` (Go 1.24.13) the types `httpTransport`, `dnsTransport` and `Beacon` and their fields came back; the method `seal`, the function `deriveKey` and the package names stayed hashed. [relift](https://www.riven-labs.com/relift) does full degarbling.
+garble keeps the original names of what reflection reads in a table: mostly types, struct fields and the methods reflection reaches. `--reflect-names` prints it and `--reflect-relabel` puts those names back in the function listing, `--types`, `--itabs` and `--diff`. Function names of user code and libraries are not in it and stay hashed. On a garble v0.14.2 build of `testdata/beacon` (Go 1.24.13) the types `httpTransport`, `dnsTransport` and `Beacon` and their fields came back; the method `seal`, the function `deriveKey` and the package names stayed hashed. [relift](https://www.riven-labs.com/relift) does full degarbling.
 
 The verdict is the one `--detect-garble` gives, which adds exit-code semantics (0 clean, 1 garbled, 2 indeterminate, 3 error). A file with no Go metadata gets the reason instead of a bare error:
 
@@ -283,27 +283,54 @@ Use `--in-place --yes` to overwrite the input file. `--symbols-as pe` does the s
 
 ### Port symbols between builds
 
-`--diff <OLD_BINARY>` is a name-port helper, not a structural binary differ. It pairs functions across two builds in two passes: first by recovered Go symbol name (`identical` at the same address, `moved` at a new one), then, for what is left, by a masked-code signature that is unique on both sides (`renamed`: same code, different name). Everything else falls into `added` or `removed`. It does not hash basic blocks, fingerprint control-flow graphs, or follow functions across inlining, splitting, or compiler-driven renames. If a function was inlined away or restructured, this tool will report it as `removed` plus `added` rather than matching it. Two garble builds of the same source with different seeds pair poorly: every name is a different hash, and on a Go 1.27 test build the code pass matched none of 2,112 functions.
+`--diff <OLD_BINARY>` pairs each function of the binary you run unstrip on with its counterpart in an older build, and says how each pair was made and how far to trust it. It is built for two cases: an ordinary rebuild, where names carry over, and two garble builds of the same source made with different seeds, where every name is a different hash. It is not a structural differ: it does not compare control-flow graphs or follow a function through inlining, splitting or a rewrite, and a function changed that way shows up as `removed` plus `added`. For that, use BinDiff or Diaphora.
 
-For real structural diffing across optimization and inlining changes, reach for BinDiff or Diaphora. `--diff` here exists for the narrow case where you want each function of the new build paired with its counterpart in the old one, and the old build's recovered names carried over:
+The passes run from the strongest evidence to the weakest, each over what the earlier ones left:
 
-```
-$ unstrip ./malware-v1.1.bin --diff ./malware-v1.0.bin
-old:        4699 functions
-new:        4823 functions
+1. `name`: the same recovered name, unique among the unpaired functions of both builds.
+2. `address`: when both function tables hold the same entries at the same addresses with the same sizes, a function pairs with the one at its address, except where another unpaired function has the same code (two methods that both `return true` trade places between garble seeds). When the layouts differ, this pass pairs nothing.
+3. `reflected name`: with `--reflect-relabel`, names that garble's reflected-name table (see `--reflect-names`) translates to the same original on both sides.
+4. `code`: the same instructions with every field zeroed that changes when the linker moves things (RIP-relative displacements, absolute addresses on 386, `ADRP` pages and offsets on arm64, the targets of calls and jumps out of the function), and with the offsets zeroed that change with garble's names: stack slots (the compiler breaks ties in a frame's layout by variable name) and the itab slot an interface call loads its method from (the slots follow the hashed method names). Paired only when no other unpaired function on either side has the same code.
+5. `shape`: the same opcodes with every constant dropped, for `-literals` code whose obfuscation constants differ between seeds. Paired once a paired caller or callee confirms it, or when none of its callers and callees is left unpaired to argue against it.
+6. `call graph`: the candidate whose callers and callees are the partners of the function's own, when each is the other's best match. Callers and callees include a closure or deferred function whose address the code loads.
 
-identical:  4421
-moved:      12 (same name, new address)
-renamed:    198 (same code, different name)
-added:      192 (in new, not in old)
-removed:    68 (in old, not in new)
-```
+A code, shape or call-graph match is refused when more of the two functions' paired neighbors argue against it than for it. The last three passes repeat until a round pairs nothing. Functions that a fingerprint or the call graph links without pairing (two or more candidates fit equally, or the neighbors refused the one that fits) are reported as ambiguous with their candidates, never paired by guess. The code is read on amd64, arm64 and 386; on other architectures `--diff` says so on stderr and pairs by name and address only.
 
-Pair with `--port-symbols ida|ghidra|binja` to emit a script that renames every paired function in the new binary using the name unstrip recovered for it in the old one. The names come from the old binary's pclntab, not from an annotated database, so they only add information where the new build's own names are hashed or missing:
+On two garble v0.14.2 builds (Go 1.24.13) of `testdata/beacon` with seeds `AAAAAAAAAAE` and `AAAAAAAAAAI` (`testdata/build-fixtures.sh` makes them with the garble on `PATH`):
 
 ```
-$ unstrip ./malware-v1.1.bin --diff ./malware-v1.0.bin --port-symbols ghidra > port.py
-# In Ghidra (with v1.1 loaded): Script Manager -> port.py
+$ unstrip beacon.garbled-seed2.linux-amd64.stripped --diff beacon.garbled-seed1.linux-amd64.stripped
+old:        5944 functions
+new:        5944 functions
+
+identical:  1518
+moved:      20 (same name, new address)
+renamed:    3720 (paired, different name)
+ambiguous:  669 old, 677 new (more than one candidate fits)
+added:      9 (in new, not in old)
+removed:    17 (in old, not in new)
+
+paired by:  name 1538, code 2937, shape 60, call graph 723
+confidence: high 4942, medium 293, low 23
+```
+
+`--filter <substring>` lists the pairings and ambiguous groups with a matching name, each with its method and confidence:
+
+```
+  R  0x68f1c0 -> 0x68f1e0  main.(*G9v7eT04).Run  ->  main.(*EB_MGtGQuDT).Run  (call graph, medium)
+  R  0x68faa0 -> 0x68fac0  main.(*G9v7eT04).v_vBK6o  ->  main.(*EB_MGtGQuDT).q9jP8RkHpr  (code, high)
+  M  0x68fd20 -> 0x68fd40  main.main  (name, high)
+```
+
+`--format json` gives the counts (`identical`, `moved`, `renamed`, `added`, `removed`, `ambiguous_old`, `ambiguous_new`), `code_compared` (whether both builds' code was read), one entry in `pairings` per paired, added or removed function with `kind`, `method`, `confidence`, `old_addr`, `new_addr`, `old_name`, `new_name` and, with `--reflect-relabel`, `old_reflect_name` and `new_reflect_name` where the table names part of a name, and one entry in `ambiguous` per group with its `method` and the `old` and `new` functions in it.
+
+We checked the pairs against garble's own mapping: `garble -seed=... reverse` turns each build's hashed names back into the source names, and a pair is right when both sides reverse to the same name. Over garble v0.18.0 builds of beacon (linux amd64, arm64 and 386, three seeds) and `testdata/depsdemo` (linux amd64 and arm64, two seeds), each with and without `-literals`, `--diff` paired 87 to 92 percent of the functions both builds share on default builds and 83 to 87 percent with `-literals`, and none of the default-build pairs was wrong; with `-literals`, at most 1 of the 4,300 to 5,800 pairs per build pair was. On garble v0.14.2 builds (Go 1.24.13) of beacon, 88 to 89 percent were paired with none wrong by default (amd64 and arm64), and 80 percent with 12 of 5,057 wrong with `-literals` (amd64). Most of what stays unpaired is methods with the same body as other methods, reached only through itabs (`Done` of several `context` types, `Timeout` and `Temporary` that return `true`), which are reported as ambiguous. Two Go patch releases of the same program (go1.26.6 and go1.26.8) pair completely by name.
+
+Pair with `--port-symbols ida|ghidra|binja` to emit a script that names every paired function in the new binary with the name unstrip recovered for its partner in the old one, translated through the reflected-name table with `--reflect-relabel`. `low` confidence pairs are written as comments. The names come from the old binary's pclntab, not from a disassembler database, so between two garble builds it gives the new build the old build's hashes, which keeps notes keyed by those names valid, and it does not carry names you gave functions in your disassembler:
+
+```
+$ unstrip ./new.bin --diff ./old.bin --port-symbols ghidra > port.py
+# In Ghidra (with new.bin loaded): Script Manager -> port.py
 ```
 
 ### Cross-references and call graph

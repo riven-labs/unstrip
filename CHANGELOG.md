@@ -257,9 +257,42 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 - Build settings keep their key as recorded and drop the quotes around a
   quoted value, as `go version -m` prints them: `-buildmode exe` and
   `-ldflags -s -w`, which were `buildmode exe` and `ldflags "-s -w"`.
+- `--diff` pairs two garble builds of the same source made with different
+  seeds. It paired by name alone, so on two garble v0.18.0 seeds of one
+  Go 1.27.1 program it reported 2,112 functions added and 2,112 removed
+  that sit in both; it now pairs 1,917 of them, groups 190 as ambiguous
+  and leaves 3 added and 5 removed. After the name it pairs by address
+  when the two layouts match, by garble's reflected-name table with
+  `--reflect-relabel`, by the code with the fields zeroed that change
+  with the layout and the seed (addresses, call targets, stack-slot and
+  itab-slot offsets), by the opcodes alone for `-literals` code, and by
+  the call graph, including closures and deferred functions whose address
+  the code loads. A code, shape or call-graph match the paired neighbors
+  argue against is refused, and functions with more than one candidate
+  are reported in `ambiguous` instead of paired by guess. Each pairing has
+  a `method` and a `confidence` (`High`, `Medium`, `Low`); the text output
+  counts both and `--filter` shows them per pairing. Checked against
+  `garble reverse` on garble v0.18.0 builds of beacon and depsdemo for
+  linux amd64, arm64 and 386: 87 to 92% of the shared functions paired
+  with no wrong pair on default builds, 83 to 87% with at most one wrong
+  pair per build pair with `-literals`; on garble v0.14.2 `-literals`
+  builds, 80% with 12 wrong of 5,057. Code is read on amd64, arm64 and 386. `--port-symbols`
+  writes `Low` pairings as comments and ports the reflected name where
+  there is one. Library: `diff::pair`, `diff::Build`, `diff::read_code`,
+  `diff::CodeFacts`, `diff::FunctionCode`, `diff::Method`,
+  `diff::Confidence`, `diff::Ambiguity`, `diff::FunctionRef`, the
+  `DiffReport` fields `ambiguous_old`, `ambiguous_new`, `code_compared`
+  and `ambiguous`, the `Pairing` fields `method`, `confidence`,
+  `old_reflect_name` and `new_reflect_name`, and `Error::Diff`.
+  `diff::compute` takes the same arguments as before.
 
 ### Fixed
 
+- README and USAGE said `--diff` paired what names left by masked code;
+  the command gave the matcher no code, so it paired by name alone. The
+  README's sample output came from no build in the repository; it now
+  shows a run on two garble seeds of `testdata/beacon`, and README and
+  USAGE describe the passes and the fields as they are.
 - `--addr -f json` and `--addr-file -f json` printed text. `--addr` prints
   the location as one object (`pc`, `entry`, `frames`, `inlining`, and
   `signature` when known); `--addr-file` prints an array with one entry per
