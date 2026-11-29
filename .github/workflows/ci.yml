@@ -41,13 +41,21 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: cargo build
         run: cargo build --all-targets --verbose
 
       - name: cargo test
         run: cargo test --all --verbose
+
+      # Without the default stdlib-signatures feature unstrip builds without
+      # unstrip-stdlib and takes signatures from method tables only.
+      - name: cargo clippy (no default features)
+        run: cargo clippy -p unstrip --all-targets --no-default-features -- -D warnings
+
+      - name: cargo test (no default features)
+        run: cargo test -p unstrip --no-default-features --verbose
 
   msrv:
     name: MSRV (rust 1.85)
@@ -59,7 +67,9 @@ jobs:
         with:
           toolchain: "1.85"
       - name: cargo check
-        run: cargo check --all-targets
+        run: cargo check --workspace --all-targets
+      - name: cargo check (no default features)
+        run: cargo check -p unstrip --all-targets --no-default-features
 
   # Runs the `--format ghidra` script inside headless Ghidra on freshly built
   # test programs and fails on any declaration, function, prototype or label

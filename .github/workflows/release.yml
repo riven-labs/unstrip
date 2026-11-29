@@ -3,7 +3,8 @@ name: Release
 # Manual release workflow. Fire it from the Actions tab against an existing
 # tag (e.g. v1.0.0). It builds four targets in parallel, packages each binary,
 # computes SHA256SUMS, creates a published GitHub release at the given tag with
-# every artifact attached, and publishes the crate to crates.io.
+# every artifact attached, and publishes unstrip-stdlib and then unstrip to
+# crates.io.
 
 on:
   workflow_dispatch:
@@ -66,12 +67,18 @@ jobs:
           target="${{ matrix.target }}"
           name="unstrip-${tag}-${target}"
           mkdir -p dist
+          # The binary carries unstrip-stdlib's table, which is Apache-2.0
+          # with a NOTICE: both travel next to it.
+          cp unstrip-stdlib/NOTICE dist/NOTICE
+          cp unstrip-stdlib/LICENSE-APACHE dist/LICENSE-APACHE
           if [ "${{ matrix.archive }}" = "zip" ]; then
             cp "target/${target}/release/unstrip.exe" "dist/unstrip.exe"
-            (cd dist && 7z a "${name}.zip" "unstrip.exe" && rm "unstrip.exe")
+            (cd dist && 7z a "${name}.zip" "unstrip.exe" NOTICE LICENSE-APACHE \
+              && rm "unstrip.exe" NOTICE LICENSE-APACHE)
           else
             cp "target/${target}/release/unstrip" "dist/unstrip"
-            (cd dist && tar -czf "${name}.tar.gz" "unstrip" && rm "unstrip")
+            (cd dist && tar -czf "${name}.tar.gz" "unstrip" NOTICE LICENSE-APACHE \
+              && rm "unstrip" NOTICE LICENSE-APACHE)
           fi
           ls -la dist
 
@@ -130,8 +137,26 @@ jobs:
 
       # The tag's Cargo.toml version must not already be on crates.io; cargo
       # publish verifies the crate, then uploads it. The token is a repository
-      # secret, read by cargo from CARGO_REGISTRY_TOKEN.
-      - name: cargo publish
+      # secret, read by cargo from CARGO_REGISTRY_TOKEN. unstrip depends on
+      # unstrip-stdlib at the same version, so that one goes first.
+      - name: cargo publish unstrip-stdlib
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish
+        run: cargo publish -p unstrip-stdlib
+
+      # The index can take a while to list the new unstrip-stdlib, and until
+      # it does unstrip's verify build cannot resolve it: retry.
+      - name: cargo publish unstrip
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        shell: bash
+        run: |
+          set -eu
+          for attempt in 1 2 3 4 5 6; do
+            if cargo publish -p unstrip; then
+              exit 0
+            fi
+            echo "cargo publish -p unstrip failed (attempt $attempt); waiting for the index"
+            sleep 30
+          done
+          exit 1
