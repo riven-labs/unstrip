@@ -4,7 +4,9 @@ name: Release
 # tag (e.g. v1.0.0). It builds four targets in parallel, packages each binary,
 # computes SHA256SUMS, creates a published GitHub release at the given tag with
 # every artifact attached, and publishes unstrip-stdlib and then unstrip to
-# crates.io.
+# crates.io. It also builds the Python wheels and the source distribution and,
+# once PyPI trusted publishing is set up (see CONTRIBUTING.md), publishes them
+# to PyPI.
 
 on:
   workflow_dispatch:
@@ -97,9 +99,11 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag }}
 
+      # The binary archives only; the Python packages go to PyPI.
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: unstrip-*
           merge-multiple: true
 
       - name: Compute SHA256SUMS
@@ -160,3 +164,90 @@ jobs:
             sleep 30
           done
           exit 1
+
+  wheels:
+    name: wheel ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      # One abi3 wheel per platform covers CPython 3.9 and newer. The Linux
+      # wheels build in the manylinux containers.
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          target: ${{ matrix.target }}
+          manylinux: auto
+          args: --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag }}
+
+      - name: Build the source distribution
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # Trusted publishing: PyPI accepts the OIDC token GitHub issues to this job
+  # for riven-labs/unstrip, release.yml and the pypi environment, so no token
+  # is stored. Until the publisher is set up on pypi.org and the repository
+  # variable PYPI_TRUSTED_PUBLISHING is `true`, the job is skipped.
+  pypi-publish:
+    name: publish to PyPI
+    needs: [wheels, sdist]
+    if: vars.PYPI_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/unstrip/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: python-*
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
