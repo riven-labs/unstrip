@@ -29,6 +29,12 @@ pub struct Itab {
     /// this field without re-parsing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stdlib_interface: Option<&'static str>,
+    /// Byte offset of the first method pointer, `fun[0]`, from `addr`: on
+    /// 64-bit 24 from Go 1.10 and 32 on Go 1.7 to 1.9 (see
+    /// [`ModuleData::itab_fun_offset`]). Slot `i` is `addr + fun_offset + i *
+    /// pointer size`.
+    #[serde(skip)]
+    pub fun_offset: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +187,7 @@ fn parse_itab(bin: &GoBinary, md: &ModuleData, addr: u64, fun_off: u64) -> Resul
         incomplete,
         methods: populated_methods,
         stdlib_interface,
+        fun_offset: fun_off,
     })
 }
 

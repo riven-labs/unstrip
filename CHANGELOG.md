@@ -281,6 +281,13 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   header is in `.bss`, which has no file bytes. A string header in memory the
   loader fills with zeros reads as an empty string, and the build info has
   the Go release alone, as `go version -m` prints it.
+- `--xref` and `callsites::find` put an itab's first method pointer 40 bytes
+  in. The runtime's itab has it at 24 on 64-bit from Go 1.10 and at 32 on Go
+  1.7 to 1.9 (`runtime2.go`, then `internal/abi.ITab`). On arm64 a call
+  through slot 2 was reported as a call to the method in slot 0, and calls
+  through slots 0 and 1 were not found; on a Go 1.24 arm64 build
+  `main.(*Beacon).Run` now shows its `t.Name()` call. The offset is the new
+  `Itab::fun_offset`.
 
 ## [2.1.0] - 2026-11-25
 

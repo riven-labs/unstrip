@@ -189,6 +189,7 @@ mod tests {
             hash: 0,
             incomplete: false,
             stdlib_interface: Some("io.Writer"),
+            fun_offset: 24,
         };
         let script = write_ghidra(&[itab]);
         assert!(

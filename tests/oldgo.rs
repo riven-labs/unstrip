@@ -234,3 +234,24 @@ fn pc_location_lists_only_the_physical_frame_before_go_1_16() {
         }
     }
 }
+
+#[test]
+fn itab_methods_start_where_each_release_puts_fun() {
+    // runtime2.go: Go 1.7 to 1.9 have `inter, _type, link *itab, bad,
+    // unused/inhash` before `fun`; Go 1.10 to 1.15 `inter, _type, hash
+    // uint32, _ [4]byte`.
+    for (name, minor) in fixtures() {
+        if minor < 7 {
+            continue;
+        }
+        let bin = open(&name);
+        let md = ModuleData::locate(&bin).unwrap_or_else(|e| panic!("{name}: moduledata: {e}"));
+        let ps = bin.pointer_size() as u64;
+        let want = if minor < 10 { 3 * ps + 8 } else { 2 * ps + 8 };
+        let all = itabs::recover_all(&bin, &md).expect("itabs");
+        assert!(!all.is_empty(), "{name}: itabs");
+        for it in &all {
+            assert_eq!(it.fun_offset, want, "{name}: {}", it.concrete_name);
+        }
+    }
+}

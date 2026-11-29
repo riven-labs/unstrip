@@ -416,6 +416,7 @@ fn header_counts_are_the_emitted_counts() {
         incomplete: false,
         methods: Vec::new(),
         stdlib_interface: None,
+        fun_offset: 24,
     }];
     let mut export = Export::new(&functions, "unstrip");
     export.types = &types;
@@ -459,6 +460,7 @@ fn labels_use_the_linker_names_each_tool_accepts() {
         incomplete: false,
         methods: Vec::new(),
         stdlib_interface: None,
+        fun_offset: 24,
     }];
     let mut export = Export::new(&[], "unstrip");
     export.types = &types;

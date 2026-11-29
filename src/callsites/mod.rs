@@ -34,12 +34,8 @@ use crate::itabs::Itab;
 use crate::pclntab::{Function, Pclntab};
 use crate::Result;
 
-/// Byte offset from an itab base to its first method pointer. The
-/// runtime.itab struct is a 5-pointer header (inter, _type, hash,
-/// _pad[4], fun[1]) and the method array follows in 8-byte slots.
-const ITAB_HEADER_BYTES: u64 = 40;
-/// Per-method slot size inside the itab method array (pointer-sized
-/// on amd64).
+/// Per-method slot size inside the itab method array. Scanner 2 reads
+/// 64-bit code only. Where the array starts is `Itab::fun_offset`.
 const ITAB_SLOT_BYTES: u64 = 8;
 
 /// What the operator is looking for. Three variants because each
@@ -85,7 +81,7 @@ pub enum CallKind {
     /// PC-relative direct calls when the callee is statically known.
     Direct,
     /// Direct indirect call through a known itab method slot:
-    /// `CALL [rip + itab + (5 + method_index) * 8]`. Rare in real
+    /// `CALL [rip + itab + 24 + 8 * method_index]` (Go 1.10 and later). Rare in real
     /// Go output (the compiler usually goes through a register, which
     /// requires basic-block tracking we deliberately don't do), but
     /// it's free to detect because the opcode shape is fixed.
@@ -306,7 +302,7 @@ fn scan_indirect_itab_for_slot_amd64(
 ) {
     let slot_va = itab
         .addr
-        .wrapping_add(ITAB_HEADER_BYTES)
+        .wrapping_add(itab.fun_offset)
         .wrapping_add((method_index as u64).wrapping_mul(ITAB_SLOT_BYTES));
     let method_name = itab
         .methods
@@ -416,7 +412,7 @@ fn scan_indirect_itab_for_slot_arm64(
     pcln: &Pclntab<'_>,
     out: &mut Vec<CallSite>,
 ) {
-    let slot_offset_into_itab = ITAB_HEADER_BYTES + (method_index as u64) * ITAB_SLOT_BYTES;
+    let slot_offset_into_itab = itab.fun_offset + (method_index as u64) * ITAB_SLOT_BYTES;
     let method_name = itab
         .methods
         .get(method_index)
@@ -499,6 +495,7 @@ mod tests {
                 })
                 .collect(),
             stdlib_interface: None,
+            fun_offset: 24,
         }
     }
 
@@ -510,7 +507,7 @@ mod tests {
         // correct call_site VA.
         let text_start = 0x401000u64;
         let itab = itab_at(0x500000, vec![("Apply".into(), 0x402000)]);
-        let slot_va = itab.addr + ITAB_HEADER_BYTES; // slot 0
+        let slot_va = itab.addr + itab.fun_offset; // slot 0
         let call_instr_va = 0x401100u64;
         let encoded = encode_call_rip_rel(call_instr_va, slot_va);
 
@@ -549,41 +546,5 @@ mod tests {
             hits[0], call_instr_va,
             "hit must point at the encoded instruction"
         );
-    }
-
-    #[test]
-    fn target_itabmethod_resolves_slot_va_correctly() {
-        // Slot N lives at itab_base + 40 + N*8. Pin the arithmetic
-        // because Scanner 2 depends on it for every comparison.
-        let itab = itab_at(
-            0x500000,
-            vec![
-                ("Read".into(), 0x402000),
-                ("Write".into(), 0x402100),
-                ("Close".into(), 0x402200),
-            ],
-        );
-
-        for (idx, expected_slot) in [(0, 0x500028), (1, 0x500030), (2, 0x500038)] {
-            let computed = itab
-                .addr
-                .wrapping_add(ITAB_HEADER_BYTES)
-                .wrapping_add((idx as u64).wrapping_mul(ITAB_SLOT_BYTES));
-            assert_eq!(
-                computed, expected_slot,
-                "slot {idx} of itab at 0x{:x} should be at 0x{:x}",
-                itab.addr, expected_slot
-            );
-        }
-    }
-
-    #[test]
-    fn itab_constants_match_runtime_layout() {
-        // Lock the header and slot sizes; if the Go runtime ever
-        // changes the itab layout this test surfaces the breakage
-        // before Scanner 2 starts attributing call sites to wrong
-        // method indices.
-        assert_eq!(ITAB_HEADER_BYTES, 40, "5 pointers x 8 bytes");
-        assert_eq!(ITAB_SLOT_BYTES, 8, "amd64 pointer width");
     }
 }

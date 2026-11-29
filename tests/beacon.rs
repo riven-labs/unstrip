@@ -69,3 +69,32 @@ fn itab_thunk_marks_only_the_value_receiver_wrappers() {
         }
     }
 }
+
+#[test]
+fn indirect_itab_calls_go_through_the_slot_after_the_itab_header() {
+    // In the MapSlice closure Run inlines, t.Name() loads Transport's slot 0,
+    // `MOVD 24(R1), R1` then `CALL (R1)` on arm64 (go tool objdump of the
+    // same build with symbols). The scanner took slots to start at 40, so it
+    // read that load as no slot of Transport.
+    let Some(path) = fixture("beacon.linux-arm64.stripped") else {
+        return;
+    };
+    let bin = unstrip::GoBinary::open(&path).expect("open");
+    let pcln = unstrip::Pclntab::parse(&bin).expect("pclntab");
+    let md = unstrip::ModuleData::locate(&bin).expect("moduledata");
+    let itabs = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
+    assert!(
+        itabs.iter().all(|it| it.fun_offset == 24),
+        "Go 1.24, 64-bit"
+    );
+    let target = unstrip::callsites::Target::Function("main.(*httpTransport).Name".into());
+    let sites = unstrip::callsites::find(&bin, &pcln, &itabs, &target).expect("scan");
+    let from_run = sites.iter().any(|s| {
+        s.caller_name.as_deref() == Some("main.(*Beacon).Run")
+            && matches!(
+                &s.kind,
+                unstrip::callsites::CallKind::IndirectItab { method_index: 0, method_name: Some(m), .. } if m == "Name"
+            )
+    });
+    assert!(from_run, "Run calls Name through slot 0: {sites:#?}");
+}

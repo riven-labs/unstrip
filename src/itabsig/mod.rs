@@ -250,6 +250,7 @@ mod tests {
                 })
                 .collect(),
             stdlib_interface: None,
+            fun_offset: 24,
         }
     }
 
