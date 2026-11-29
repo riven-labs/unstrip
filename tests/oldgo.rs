@@ -255,3 +255,25 @@ fn itab_methods_start_where_each_release_puts_fun() {
         }
     }
 }
+
+#[test]
+fn dispatch_resolver_uses_each_release_fun_offset() {
+    for (name, minor) in fixtures() {
+        if minor < 7 {
+            continue;
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata")
+            .join(&name);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
+            .arg(&path)
+            .args(["--dispatch-resolver", "ghidra"])
+            .output()
+            .expect("run unstrip");
+        let script = String::from_utf8(out.stdout).unwrap();
+        let ps = open(&name).pointer_size() as u64;
+        let fun = if minor < 10 { 3 * ps + 8 } else { 2 * ps + 8 };
+        let want = format!("FUN_OFFSET = {fun}\nPTR_SIZE = {ps}\n");
+        assert!(script.contains(&want), "{name}: {want}");
+    }
+}

@@ -393,7 +393,7 @@ $ unstrip ./target --dispatch-resolver ghidra > unstrip_dispatch.py
 #     ...
 ```
 
-Go compiles an interface call as a load from the itab (`MOV reg, [itab + 0x18 + 8*slot]` on amd64, `ldr xN, [xM, #0x18 + 8*slot]` on arm64) followed by a call through the register. The script walks back from the call, within straight-line code, to that load and turns its offset into the method slot. It does not know which itab the register holds, so it lists every itab with a method in that slot; the method name and signature narrow it down. 64-bit programs only. The script is Python 3 and needs a PyGhidra-launched Ghidra.
+Go compiles an interface call as a load from the itab (`MOV reg, [itab + 0x18 + 8*slot]` on amd64 and `ldr xN, [xM, #0x18 + 8*slot]` on arm64 from Go 1.10, `0x20` on Go 1.7 to 1.9; `0xc + 4*slot` on 386 from Go 1.23, `0x10` on Go 1.10 to 1.22, `0x14` before) followed by a call through the register. The script carries the offset of the binary it was made from. The script walks back from the call, within straight-line code, to that load and turns its offset into the method slot. It does not know which itab the register holds, so it lists every itab with a method in that slot; the method name and signature narrow it down. The script is Python 3 and needs a PyGhidra-launched Ghidra.
 
 
 ### Capabilities

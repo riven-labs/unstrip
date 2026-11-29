@@ -312,6 +312,12 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   itab slot are exactly the ones a backward search over `go tool objdump`
   of the same builds finds. An interface value read from memory does not
   name its itab, so most interface calls are not reported.
+- The `--dispatch-resolver ghidra` script turned a load offset into a slot
+  with `fun` at 24 and 8-byte pointers on every binary. It carries the
+  binary's own values: 24, or 32 on Go 1.7 to 1.9, on 64-bit; on 386 12
+  from Go 1.23, 16 on Go 1.10 to 1.22 and 20 on Go 1.7 to 1.9. A 386 program
+  is no longer refused. Checked on the Go 1.7 to 1.15 typeset builds and Go
+  1.26 386 builds; the script was not run in Ghidra.
 - `--itabs` marked every itab `(reachable)` whatever the code did: its data
   pass read `itablinks`, which lists every itab. An itab is reachable now
   when an instruction names an address inside it or a data word other than

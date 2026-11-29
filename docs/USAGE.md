@@ -206,7 +206,7 @@ Drops a wrapper plugin into the user's RE-tool plugin directory. IDA gets a menu
 
 ### `--dispatch-resolver <ghidra>`
 
-Emits a Ghidra script (Python 3, PyGhidra) that, when invoked at an interface method call (cursor on the `CALL reg` or `blr xN` that follows the itab method load), finds that load, turns its offset into the method slot (`(offset - 0x18) / 8`), and prints every recovered itab with a method in that slot. 64-bit programs only. Useful for de-virtualizing dispatch in a stripped Go program inside Ghidra. Only Ghidra is supported today.
+Emits a Ghidra script (Python 3, PyGhidra) that, when invoked at an interface method call (cursor on the `CALL reg` or `blr xN` that follows the itab method load), finds that load, turns its offset into the method slot (`(offset - fun) / pointer size`), and prints every recovered itab with a method in that slot. `fun` is where the binary's Go release puts the itab's first method: 0x18 on 64-bit from Go 1.10 and 0x20 on Go 1.7 to 1.9; on 386 0xc from Go 1.23, 0x10 on Go 1.10 to 1.22 and 0x14 on Go 1.7 to 1.9. The script carries the value of the binary it was made from. Useful for de-virtualizing dispatch in a stripped Go program inside Ghidra. Only Ghidra is supported today.
 
 ### `--port-symbols <ida|ghidra|binja>`
 

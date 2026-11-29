@@ -21,9 +21,22 @@ use crate::itabs::Itab;
 
 /// Emit the Ghidra Python script for the recovered itab dispatch
 /// table. Run inside Ghidra (Script Manager) to register the resolver.
+///
+/// The script turns a load offset into a method slot with the offset of
+/// `fun` in this binary's itabs (`Itab::fun_offset`) and its pointer size,
+/// which that offset gives: 24 or 32 bytes on 64-bit, 12, 16 or 20 on
+/// 32-bit.
 pub fn write_ghidra(itabs: &[Itab]) -> String {
+    let fun_offset = itabs.first().map_or(24, |it| it.fun_offset);
+    let ptr_size = match fun_offset {
+        24 | 32 => 8,
+        _ => 4,
+    };
     let mut s = String::with_capacity(itabs.len() * 256);
     s.push_str(GHIDRA_HEADER);
+    s.push_str(&format!(
+        "# Where itab.fun starts in this program's Go release, and its pointer size.\nFUN_OFFSET = {fun_offset}\nPTR_SIZE = {ptr_size}\n\n"
+    ));
 
     // Emit the table as a literal Python dict structure. The Ghidra
     // script reads it directly; no external JSON file required.
@@ -77,7 +90,9 @@ const GHIDRA_HEADER: &str = concat!(
     "# loads the method from the itab into a register and calls through it:\n",
     "#   amd64: MOV RDX, qword ptr [RDX + 0x18] ... CALL RDX\n",
     "#   arm64: ldr x1, [x0, #0x18] ... blr x1\n",
-    "# The load offset gives the itab method slot, and the script prints every\n",
+    "#   386:   MOV EDX, dword ptr [ECX + 0xc] ... CALL EDX\n",
+    "# (slot 0 from Go 1.10 on 64-bit, from Go 1.23 on 386). The load offset,\n",
+    "# less FUN_OFFSET, gives the itab method slot, and the script prints every\n",
     "# recovered (interface, concrete impl) pair with a method in that slot.\n",
     "# @category unstrip\n",
     "# @menupath Tools.Unstrip.Resolve dispatch at cursor\n",
@@ -89,10 +104,6 @@ const GHIDRA_HEADER: &str = concat!(
 );
 
 const GHIDRA_FOOTER: &str = concat!(
-    "# itab.fun starts after inter, _type and the 4-byte hash: 24 bytes on\n",
-    "# 64-bit in every Go release.\n",
-    "FUN_OFFSET = 24\n",
-    "PTR_SIZE = 8\n",
     "# How far back from the call to look for the load, within straight-line code.\n",
     "MAX_LOOKBACK = 64\n",
     "\n",
@@ -143,7 +154,7 @@ const GHIDRA_FOOTER: &str = concat!(
     "\n",
     "def _resolve():\n",
     "    if currentProgram.getDefaultPointerSize() != PTR_SIZE:\n",
-    "        print('unstrip dispatch: only 64-bit programs are supported')\n",
+    "        print('unstrip dispatch: this script is for a %d-bit program' % (PTR_SIZE * 8))\n",
     "        return\n",
     "    addr = currentAddress\n",
     "    if addr is None:\n",
@@ -197,12 +208,35 @@ mod tests {
             "the itab's first method is slot 0"
         );
         // MOV RDX, [RDX + 0x18] loads fun[0]: slot = (0x18 - 24) / 8.
-        assert!(script.contains("FUN_OFFSET = 24\n"));
+        assert!(script.contains("FUN_OFFSET = 24\nPTR_SIZE = 8\n"));
         assert!(script.contains("return (off - FUN_OFFSET) // PTR_SIZE\n"));
         assert!(
             !script.contains("long"),
             "PyGhidra runs Python 3, which has no `long`"
         );
         assert!(script.contains("# @runtime PyGhidra\n"));
+    }
+
+    #[test]
+    fn script_takes_fun_offset_and_pointer_size_from_the_itabs() {
+        // runtime2.go and internal/abi.ITab: 64-bit Go 1.7 to 1.9 put fun at
+        // 32 and later releases at 24; 32-bit at 20, then 16 from Go 1.10,
+        // then 12 from Go 1.23.
+        for (fun_offset, ptr_size) in [(32, 8), (24, 8), (20, 4), (16, 4), (12, 4)] {
+            let itab = Itab {
+                addr: 0x601c00,
+                interface_name: "error".into(),
+                concrete_name: "*errors.errorString".into(),
+                methods: Vec::new(),
+                hash: 0,
+                incomplete: false,
+                stdlib_interface: Some("error"),
+                fun_offset,
+            };
+            let script = write_ghidra(&[itab]);
+            let want = format!("FUN_OFFSET = {fun_offset}\nPTR_SIZE = {ptr_size}\n");
+            assert!(script.contains(&want), "{want}");
+            assert_eq!(script.matches("FUN_OFFSET = ").count(), 1);
+        }
     }
 }
