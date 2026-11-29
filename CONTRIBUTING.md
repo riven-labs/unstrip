@@ -101,4 +101,4 @@ If any fails locally, it will fail in CI.
 
 ## License
 
-By contributing, you agree your contribution is licensed under the [MIT License](./LICENSE).
+By contributing, you agree your contribution is licensed under the same terms as unstrip, MIT or Apache-2.0 ([LICENSE-MIT](./LICENSE-MIT), [LICENSE-APACHE](./LICENSE-APACHE)). Changes to `unstrip-stdlib` are Apache-2.0 only.
