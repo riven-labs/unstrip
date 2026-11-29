@@ -263,3 +263,29 @@ fn a_method_has_a_signature_only_where_the_linker_kept_its_type() {
         }
     }
 }
+
+#[test]
+fn methods_have_unnamed_parameters_and_free_functions_outside_std_none() {
+    let Some(path) = fixture("beacon.linux-amd64.stripped") else {
+        return;
+    };
+    let (_, text) = unstrip(&[path.to_str().unwrap()]);
+    let row = |name: &str| {
+        text.lines()
+            .find(|l| l.contains(&format!(" {name}")))
+            .unwrap_or_else(|| panic!("{name} row"))
+    };
+    assert!(row("main.(*httpTransport).Send(").contains("(_0 context.Context, _1 []uint8) error"));
+    assert!(
+        !row("main.deriveKey").contains("deriveKey("),
+        "a free function has none"
+    );
+    let sprintf = row("fmt.Sprintf");
+    match cfg!(feature = "stdlib-signatures") {
+        true => assert!(
+            sprintf.contains("fmt.Sprintf(format string, a ...any) string  (stdlib go1.24.6)"),
+            "{sprintf}"
+        ),
+        false => assert!(!sprintf.contains("Sprintf("), "{sprintf}"),
+    }
+}

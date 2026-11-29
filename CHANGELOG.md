@@ -323,6 +323,11 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   reflection, otherwise only when something else has the same signature).
   The README, USAGE and `types::Method::typ` say so, and
   `testdata/beacon` pins it.
+- The README, USAGE and COMPARISON say which functions get a signature:
+  methods from the binary's method tables, with no parameter names (`_0`,
+  `_1`, ...), standard library functions from the `unstrip-stdlib` table
+  with them, and free functions outside the standard library none. They
+  said every method on a type with a `_type` record got one.
 
 ## [2.1.0] - 2026-11-25
 
