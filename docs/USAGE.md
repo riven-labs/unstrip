@@ -38,7 +38,7 @@ Types print in Go syntax, as `reflect.Type.String()` gives them: a field as `+00
 
 ### `--itabs`
 
-Recovers `(interface, concrete) -> method set` pairs from `runtime.itablinks`. Tags each entry as `(reachable)` if its address is referenced from `.text` or any data section, `(unreachable)` otherwise. The `.text` scan reads amd64, arm64 and 386 code; on other architectures every entry reads `(reachability unknown)`. Useful for spotting dead itabs the linker left behind and for de-virtualizing calls in a disassembler.
+Recovers `(interface, concrete) -> method set` pairs from `runtime.itablinks`. Tags each entry `(reachable)` when an instruction names an address inside the itab or a data word points at it (in a position-independent ELF, a relative relocation), and `(unreachable)` otherwise. `itablinks` itself, which lists every itab, does not count. The code scan reads amd64, arm64 and 386; on other architectures every entry reads `(reachability unknown)`. The linker drops an itab nothing refers to, so on 14 test builds (Go 1.9 to 1.26; amd64, arm64 and 386; ELF, PE and Mach-O; PIE and garble) every itab was reachable. Useful for de-virtualizing calls in a disassembler.
 
 ### `--strings`
 
@@ -151,7 +151,7 @@ These flags only make sense alongside one of the analysis modes above.
 - `--max-nodes <N>`: with `--xrefs --from`/`--to`, BFS node cap so a deep traversal on a large binary cannot blow memory. Default 5000. Output includes a `truncated` flag in JSON or a warning line in text when the cap is hit.
 - `--callgraph`: with `--xrefs`, emit Graphviz dot format. With `--from` or `--to`, only the edges that traversal walks to `--depth`. Pipe to `dot -Tsvg -o callgraph.svg`.
 - `--goroutines-show <KIND>`: with `--goroutines`, restrict by resolution state. `all` (default), `resolved`, or `unresolved`. The `unresolved` set is the one worth eyeballing in a disassembler.
-- `--no-itab-reachability`: with `--itabs`, skip the `(reachable)/(unreachable)` annotation. On architectures without a code scanner (anything but amd64) the annotation is `(reachability unknown)`. Useful on large binaries where the scan is not free, or for scripted consumers that prefer the raw JSON shape.
+- `--no-itab-reachability`: with `--itabs`, skip the `(reachable)/(unreachable)` annotation. On architectures without a code scanner (anything but amd64, arm64 and 386) the annotation is `(reachability unknown)`. Useful on large binaries where the scan is not free, or for scripted consumers that prefer the raw JSON shape.
 
 ---
 

@@ -1515,21 +1515,16 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 args.show.keeps(wrapped)
             });
         }
-        // Reachability pass: one sweep over .text and the data
-        // sections collecting every address worth treating as a
-        // target, then mark each itab whose recorded address is in
-        // the set. Defaults on; opt out for very large binaries or
-        // scripted consumers that prefer the unannotated shape. The
-        // annotation is `(reachable)` / `(unreachable)`, not
-        // "live"/"unused": on well-formed Go binaries the linker
-        // already dead-strips unreachable itabs, so the marker is a
-        // reachability confirmation, not a dead-code finder. Where no
-        // scanner reads the code (anything but amd64, arm64 and 386),
-        // every itab is marked unknown rather than unreachable.
+        // An itab is `(reachable)` when an instruction names an address in
+        // it or a data word other than the linker's `itablinks` points at
+        // it. The linker drops itabs nothing refers to, so on a well-formed
+        // binary every itab is reachable: the marker confirms, it does not
+        // find dead code. Where no scanner reads the code (anything but
+        // amd64, arm64 and 386) every itab is marked unknown.
         let reachable_set = if args.no_itab_reachability {
             None
         } else {
-            Some(unstrip::dataxref::referenced_addresses(&bin).ok())
+            Some(unstrip::dataxref::referenced_itabs(&bin, &md, &all).ok())
         };
         match args.format {
             OutFormat::Json => {

@@ -34,6 +34,24 @@ pub(crate) fn function_code(bin: &GoBinary, addr: u64, size: u64) -> Option<&[u8
 pub(crate) fn each_function_386(
     bin: &GoBinary,
     pcln: &Pclntab<'_>,
+    visit: impl FnMut(&Function, &[u8], &[(u64, x86::Insn)]),
+) -> Result<()> {
+    each_function_x86(bin, pcln, x86::decode32, visit)
+}
+
+/// [`each_function_386`] for amd64 code.
+pub(crate) fn each_function_amd64(
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    visit: impl FnMut(&Function, &[u8], &[(u64, x86::Insn)]),
+) -> Result<()> {
+    each_function_x86(bin, pcln, x86::decode, visit)
+}
+
+fn each_function_x86(
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    decode: fn(&[u8], u64) -> Option<x86::Insn>,
     mut visit: impl FnMut(&Function, &[u8], &[(u64, x86::Insn)]),
 ) -> Result<()> {
     let mut insns = Vec::new();
@@ -48,7 +66,7 @@ pub(crate) fn each_function_386(
         let mut off = 0usize;
         while off < code.len() {
             let pc = func.address + off as u64;
-            let Some(insn) = x86::decode32(&code[off..], pc) else {
+            let Some(insn) = decode(&code[off..], pc) else {
                 break;
             };
             insns.push((pc, insn));

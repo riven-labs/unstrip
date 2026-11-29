@@ -98,3 +98,69 @@ fn indirect_itab_calls_go_through_the_slot_after_the_itab_header() {
     });
     assert!(from_run, "Run calls Name through slot 0: {sites:#?}");
 }
+
+#[test]
+fn itab_reachability_does_not_count_the_itab_table() {
+    // `var DeadlineExceeded error = deadlineExceededError{}` in context is
+    // the only reference to its itab besides itablinks: a word in .data.
+    // With that word cleared the itab is unreferenced. *net.TCPConn's
+    // io.Reader itab is loaded by `LEAQ ..., R9` (REX 0x4c) only, and a
+    // field of readWriteCloserBody's io.ReadWriteCloser itab is read at +8.
+    for name in [
+        "beacon.linux-amd64.stripped",
+        "beacon.linux-amd64.pie.stripped",
+    ] {
+        let Some(path) = fixture(name) else {
+            continue;
+        };
+        let bin = unstrip::GoBinary::open(&path).expect("open");
+        let md = unstrip::ModuleData::locate(&bin).expect("moduledata");
+        let itabs = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
+        let itab = |iface: &str, concrete: &str| {
+            itabs
+                .iter()
+                .find(|it| it.interface_name == iface && it.concrete_name == concrete)
+                .unwrap_or_else(|| panic!("{name}: {iface} => {concrete}"))
+                .addr
+        };
+        let deadline = itab("error", "context.deadlineExceededError");
+        let tcp = itab("io.Reader", "*net.TCPConn");
+        let body = itab("io.ReadWriteCloser", "*http.readWriteCloserBody");
+
+        let reached = unstrip::dataxref::referenced_itabs(&bin, &md, &itabs).expect("scan");
+        assert_eq!(
+            reached.len(),
+            itabs.len(),
+            "{name}: the linker kept only referenced itabs"
+        );
+
+        // The word holding the pointer: in .data, or in a position-independent
+        // build the addend of its relocation.
+        let mut bytes = bin.bytes.clone();
+        let links = md.itablinks.data..md.itablinks.data + md.itablinks.len * 8;
+        let mut cleared = 0;
+        for s in &bin.sections {
+            let end = s.file_offset + s.file_size;
+            if s.file_size == 0 || end > bytes.len() {
+                continue;
+            }
+            for i in (s.file_offset..end - 7).step_by(8) {
+                let in_links = links.contains(&(s.addr + (i - s.file_offset) as u64));
+                if !in_links && bytes[i..i + 8] == deadline.to_le_bytes() {
+                    bytes[i..i + 8].fill(0);
+                    cleared += 1;
+                }
+            }
+        }
+        assert!(cleared > 0, "{name}: a word points at the itab");
+        let patched = unstrip::GoBinary::parse(bytes).expect("parse");
+        let reached = unstrip::dataxref::referenced_itabs(&patched, &md, &itabs).expect("scan");
+        assert!(
+            !reached.contains(&deadline),
+            "{name}: itablinks alone is no reference"
+        );
+        assert!(reached.contains(&tcp), "{name}: LEAQ into R9");
+        assert!(reached.contains(&body), "{name}: a field load");
+        assert_eq!(reached.len(), itabs.len() - 1, "{name}");
+    }
+}

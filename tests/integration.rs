@@ -1730,20 +1730,17 @@ fn dataview_inspect_bytes_mode_returns_aligned_hex_rows() {
 }
 
 #[test]
-fn dataxref_referenced_addresses_covers_live_itabs() {
-    // The liveness annotation on --itabs depends on referenced_addresses
-    // returning a set that contains every itab reachable from .text OR
-    // from a data-section pointer-table. Real Go binaries dead-strip
-    // unreachable itabs at link time, so the set the linker leaves in
-    // runtime.itablinks IS the live set; every recovered itab address
-    // must therefore appear in the reachability set.
+fn dataxref_referenced_itabs_covers_every_linked_itab() {
+    // The linker keeps an itab only when code or data refers to it, so on a
+    // well-formed binary every recovered itab is referenced. itablinks
+    // itself does not count (see tests/beacon.rs).
     let Some(path) = fixture("depsdemo.linux-amd64.stripped") else {
         return;
     };
     let bin = GoBinary::open(&path).expect("open");
     let md = unstrip::ModuleData::locate(&bin).expect("md");
     let itabs_v = itabs::recover_all(&bin, &md).expect("itabs");
-    let reachable = unstrip::dataxref::referenced_addresses(&bin).expect("sweep");
+    let reachable = unstrip::dataxref::referenced_itabs(&bin, &md, &itabs_v).expect("sweep");
     assert!(!itabs_v.is_empty());
     let missing: Vec<u64> = itabs_v
         .iter()
@@ -2400,7 +2397,7 @@ fn itab_reachability_is_unknown_without_a_code_scanner() {
     };
     let bin = GoBinary::open(&path).expect("open");
     assert!(
-        unstrip::dataxref::referenced_addresses(&bin).is_err(),
+        unstrip::dataxref::code_references(&bin).is_err(),
         "no reference scanner for big-endian s390x"
     );
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
@@ -2426,7 +2423,7 @@ fn itab_reachability_reads_arm64_and_386_code() {
         let bin = GoBinary::open(&path).expect("open");
         let md = ModuleData::locate(&bin).expect("moduledata");
         let all = itabs::recover_all(&bin, &md).expect("itabs");
-        let referenced = unstrip::dataxref::referenced_addresses(&bin).expect("sweep");
+        let referenced = unstrip::dataxref::referenced_itabs(&bin, &md, &all).expect("sweep");
         let missing: Vec<u64> = all
             .iter()
             .map(|it| it.addr)

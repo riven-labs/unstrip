@@ -446,8 +446,9 @@ fn code_scanners_read_every_386_release() {
         );
 
         let md = ModuleData::locate(&bin).expect("moduledata");
-        let referenced = unstrip::dataxref::referenced_addresses(&bin).expect("references");
-        for it in itabs::recover_all(&bin, &md).expect("itabs") {
+        let all = itabs::recover_all(&bin, &md).expect("itabs");
+        let referenced = unstrip::dataxref::referenced_itabs(&bin, &md, &all).expect("references");
+        for it in &all {
             assert!(referenced.contains(&it.addr), "{}: {:x}", at(), it.addr);
         }
 

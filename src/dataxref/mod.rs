@@ -2,17 +2,24 @@
 //! load an address, read or write the memory there, compare against it, or
 //! call through it.
 //!
-//! amd64 is a linear sweep for RIP-relative forms. 386 code is non-PIE and
-//! names every global by its absolute address, so each function is decoded
-//! from its entry and its absolute operands and immediates are read. arm64
-//! builds an address from an `ADRP` page and the `ADD`, load or store right
-//! after it, which adds the low 12 bits.
+//! [`find_refs`] on amd64 is a linear sweep for RIP-relative forms, and
+//! [`code_references`] decodes each amd64 function from its entry and takes
+//! every RIP-relative operand. 386 code is non-PIE and names every global by
+//! its absolute address, so each function is decoded from its entry and its
+//! absolute operands and immediates are read. arm64 builds an address from
+//! an `ADRP` page and the `ADD`, load or store right after it, which adds the
+//! low 12 bits.
+
+use std::collections::HashSet;
+use std::ops::Range;
 
 use serde::Serialize;
 
 use crate::disasm::{self, x86};
 use crate::error::Error;
-use crate::gobin::{Arch, GoBinary, Section, SectionKind};
+use crate::gobin::{Arch, Container, GoBinary, Section, SectionKind};
+use crate::itabs::Itab;
+use crate::moduledata::ModuleData;
 use crate::pclntab::{Function, Pclntab};
 use crate::Result;
 
@@ -240,48 +247,56 @@ fn read_i32(b: &[u8]) -> i32 {
     i32::from_le_bytes(b[..4].try_into().unwrap())
 }
 
-/// One-shot sweep collecting every address `.text` instructions
-/// reference RIP-relative AND every 8-byte little-endian value
-/// inside the read/write data sections (`.data`, `.noptrdata`,
-/// `.rodata`) that falls inside a known mapped section. Returns the
-/// set of addresses; the caller decides what to match against (itab
-/// table, function table, etc.).
+/// Every address the code of `bin` names (see [`code_references`]), and
+/// every pointer-sized word in the data sections (`.data`, `.noptrdata`,
+/// `.rodata`) that falls inside a mapped section.
 ///
-/// Both passes matter for liveness checks: Go's linker writes itab
-/// pointers into `.data`-resident iface tables, so an itab that is
-/// only reachable through one of those tables is still live even
-/// though no `.text` instruction LEAs its address directly. Without
-/// the data-side scan, every itab used by the (itab,data) iface
-/// layout would falsely show as unused.
+/// The data pass reads the linker's own tables as well, `itablinks` among
+/// them, so every itab is in the set. Itab reachability is
+/// [`referenced_itabs`].
 ///
-/// The `.text` pass decodes amd64, arm64 and 386. On any other
-/// architecture this is an error, not an empty set: a set without the code
-/// references would call every itab the code loads unreferenced. On 386
-/// the function table bounds the code, and a binary whose table does not
-/// read is an error too. The data pass reads pointer-sized words.
-pub fn referenced_addresses(bin: &GoBinary) -> Result<std::collections::HashSet<u64>> {
-    let mut out = std::collections::HashSet::new();
+/// amd64, arm64 and 386. On any other architecture this is an error, not
+/// an empty set: a set without the code references would call every
+/// address the code loads unreferenced. A binary whose function table
+/// does not read is an error too.
+pub fn referenced_addresses(bin: &GoBinary) -> Result<HashSet<u64>> {
+    let mut out = code_references(bin)?;
+    data_references(bin, 0..0, &mut out);
+    Ok(out)
+}
+
+/// Every address the code of `bin` names: each operand of an amd64
+/// instruction that is relative to RIP, the address an arm64 `ADRP` and the
+/// `ADD`, load or store after it build, and the absolute operands and
+/// address immediates of 386 code. An amd64 or 386 function is decoded
+/// from its entry. No data section is read.
+pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
     if !bin.little_endian || !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
         return Err(Error::Xrefs(format!(
             "no reference scanner for {}; only little-endian amd64, arm64 and 386 today",
             bin.arch.as_str()
         )));
     }
-    let text = text_section(bin);
-    match (bin.arch, text) {
-        (Arch::X86_64, Some(text)) => scan_text_amd64(
-            &bin.bytes[text.file_offset..text.file_offset + text.file_size],
-            text.addr,
-            &mut out,
-        ),
-        (Arch::Aarch64, Some(text)) => refs_arm64(
-            &bin.bytes[text.file_offset..text.file_offset + text.file_size],
-            text.addr,
-            |_, addr, _| {
-                out.insert(addr);
-            },
-        ),
-        (Arch::X86, _) => {
+    let mut out = HashSet::new();
+    match bin.arch {
+        Arch::X86_64 => {
+            let pcln = Pclntab::parse(bin)?;
+            disasm::each_function_amd64(bin, &pcln, |_, _, insns| {
+                out.extend(insns.iter().filter_map(|(_, insn)| insn.mem_target));
+            })?;
+        }
+        Arch::Aarch64 => {
+            if let Some(text) = text_section(bin) {
+                refs_arm64(
+                    &bin.bytes[text.file_offset..text.file_offset + text.file_size],
+                    text.addr,
+                    |_, addr, _| {
+                        out.insert(addr);
+                    },
+                );
+            }
+        }
+        _ => {
             let pcln = Pclntab::parse(bin)?;
             disasm::each_function_386(bin, &pcln, |func, code, insns| {
                 for &(pc, insn) in insns {
@@ -298,9 +313,41 @@ pub fn referenced_addresses(bin: &GoBinary) -> Result<std::collections::HashSet<
                 }
             })?;
         }
-        _ => (),
     }
+    Ok(out)
+}
 
+/// The addresses of the itabs in `itabs` the program refers to: an
+/// instruction that names an address inside one (amd64, arm64 and 386
+/// code, as [`code_references`] reads it), or a pointer to one in a data
+/// section, such as a package variable of interface type the linker
+/// initialized (`var ErrX error = &T{}`). In a position-independent ELF
+/// those pointers are relative relocations. The linker's list of every
+/// itab, `itablinks`, does not count. Errors as [`code_references`] does.
+pub fn referenced_itabs(bin: &GoBinary, md: &ModuleData, itabs: &[Itab]) -> Result<HashSet<u64>> {
+    let mut refs: Vec<u64> = code_references(bin)?.into_iter().collect();
+    let ps = bin.pointer_size() as u64;
+    let links = md.itablinks.data..md.itablinks.data.saturating_add(md.itablinks.len * ps);
+    let mut data = HashSet::new();
+    data_references(bin, links.clone(), &mut data);
+    relative_relocations(bin, links, &mut data);
+    refs.extend(data);
+    refs.sort_unstable();
+
+    let mut out = HashSet::new();
+    for it in itabs {
+        let end = it.addr + it.fun_offset + it.methods.len().max(1) as u64 * ps;
+        let first = refs.partition_point(|&r| r < it.addr);
+        if refs.get(first).is_some_and(|&r| r < end) {
+            out.insert(it.addr);
+        }
+    }
+    Ok(out)
+}
+
+/// The pointer-sized words of the data sections that look like addresses,
+/// except the words stored in `skip`.
+fn data_references(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
     // Map of plausible address bounds for cheap range filtering of
     // qword candidates from data sections.
     let mut bounds: Vec<(u64, u64)> = bin
@@ -316,6 +363,7 @@ pub fn referenced_addresses(bin: &GoBinary) -> Result<std::collections::HashSet<
         .collect();
     bounds.sort();
 
+    let ps = bin.pointer_size();
     for s in &bin.sections {
         if !matches!(
             s.kind,
@@ -328,25 +376,54 @@ pub fn referenced_addresses(bin: &GoBinary) -> Result<std::collections::HashSet<
             .saturating_add(s.file_size)
             .min(bin.bytes.len());
         let slice = &bin.bytes[s.file_offset..end];
-        if bin.pointer_size() == 4 {
-            for word in slice.chunks_exact(4) {
-                let v = u32::from_le_bytes([word[0], word[1], word[2], word[3]]) as u64;
-                if looks_like_address(v, &bounds) {
-                    out.insert(v);
-                }
+        for (i, word) in slice.chunks_exact(ps).enumerate() {
+            if skip.contains(&(s.addr + (i * ps) as u64)) {
+                continue;
             }
-            continue;
-        }
-        let mut i = 0;
-        while i + 8 <= slice.len() {
-            let v = u64::from_le_bytes(slice[i..i + 8].try_into().unwrap());
+            let v = match *word {
+                [a, b, c, d] => u32::from_le_bytes([a, b, c, d]) as u64,
+                _ => u64::from_le_bytes(word.try_into().unwrap()),
+            };
             if looks_like_address(v, &bounds) {
                 out.insert(v);
             }
-            i += 8;
         }
     }
-    Ok(out)
+}
+
+/// The targets of the relative relocations of a 64-bit position-independent
+/// ELF, except those that patch a word in `skip`. A pointer in the data of
+/// such a file is zero in the file and its value is the relocation's
+/// addend.
+fn relative_relocations(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
+    const R_X86_64_RELATIVE: u64 = 8;
+    const R_AARCH64_RELATIVE: u64 = 1027;
+    let relative = match bin.arch {
+        Arch::X86_64 => R_X86_64_RELATIVE,
+        Arch::Aarch64 => R_AARCH64_RELATIVE,
+        _ => return,
+    };
+    if bin.container != Container::Elf || bin.pointer_size() != 8 {
+        return;
+    }
+    // The Go linker names the table `.rela`, an external linker `.rela.dyn`.
+    for s in bin
+        .sections
+        .iter()
+        .filter(|s| s.name == ".rela" || s.name == ".rela.dyn")
+    {
+        let end = s
+            .file_offset
+            .saturating_add(s.file_size)
+            .min(bin.bytes.len());
+        for entry in bin.bytes[s.file_offset..end].chunks_exact(24) {
+            let word = |i: usize| u64::from_le_bytes(entry[i..i + 8].try_into().unwrap());
+            let (offset, info, addend) = (word(0), word(8), word(16));
+            if info & 0xffff_ffff == relative && !skip.contains(&offset) {
+                out.insert(addend);
+            }
+        }
+    }
 }
 
 /// Every data reference in the 386 functions of the function table, as
@@ -529,38 +606,6 @@ fn page_offset_use(insn: u32, base: u32) -> Option<(u64, Kind)> {
         _ => return None,
     };
     Some((imm12 << scale, kind))
-}
-
-fn scan_text_amd64(text_bytes: &[u8], text_start: u64, out: &mut std::collections::HashSet<u64>) {
-    let mut i = 0usize;
-    while i + 7 <= text_bytes.len() {
-        let b = text_bytes[i];
-        if b == 0xff && i + 6 <= text_bytes.len() {
-            let modrm = text_bytes[i + 1];
-            if modrm & 0xC7 == 0x05 {
-                let reg = (modrm >> 3) & 0x7;
-                if reg == 2 || reg == 4 {
-                    let disp = read_i32(&text_bytes[i + 2..i + 6]);
-                    let next_pc = text_start + (i as u64) + 6;
-                    out.insert(next_pc.wrapping_add(disp as i64 as u64));
-                }
-                i += 6;
-                continue;
-            }
-        }
-        if b == 0x48 && i + 7 <= text_bytes.len() {
-            let op = text_bytes[i + 1];
-            let modrm = text_bytes[i + 2];
-            if modrm & 0xC7 == 0x05 && matches!(op, 0x8D | 0x8B | 0x89 | 0x39 | 0x3B) {
-                let disp = read_i32(&text_bytes[i + 3..i + 7]);
-                let next_pc = text_start + (i as u64) + 7;
-                out.insert(next_pc.wrapping_add(disp as i64 as u64));
-                i += 7;
-                continue;
-            }
-        }
-        i += 1;
-    }
 }
 
 /// Cheap range check: a u64 looks like an address when it falls into

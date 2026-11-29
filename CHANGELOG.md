@@ -288,6 +288,20 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   through slots 0 and 1 were not found; on a Go 1.24 arm64 build
   `main.(*Beacon).Run` now shows its `t.Name()` call. The offset is the new
   `Itab::fun_offset`.
+- `--itabs` marked every itab `(reachable)` whatever the code did: its data
+  pass read `itablinks`, which lists every itab. An itab is reachable now
+  when an instruction names an address inside it or a data word other than
+  `itablinks` points at it; in a position-independent ELF that word is read
+  from its relative relocation. amd64 code is decoded from each function's
+  entry, so a load into R8 to R15 (`LEAQ go:itab.*net.TCPConn,io.Reader(SB),
+  R9`) or of a field (`MOVQ go:itab...+8(SB), BX`) counts; the byte sweep
+  matched only REX.W forms naming the itab's first byte. The linker drops
+  itabs nothing refers to, and on 14 test builds (Go 1.9 to 1.26; amd64,
+  arm64 and 386; ELF, PE and Mach-O; PIE and garble) every itab is
+  reachable; with the one `.data` word that points at context's
+  `deadlineExceededError` itab cleared, that itab is not. Library:
+  `dataxref::referenced_itabs` and `dataxref::code_references`;
+  `dataxref::referenced_addresses` still reads every data word.
 
 ## [2.1.0] - 2026-11-25
 
