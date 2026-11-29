@@ -31,6 +31,10 @@ use serde::Serialize;
 
 use crate::gobin::GoBinary;
 use crate::moduledata::ModuleData;
+#[cfg(feature = "stdlib-signatures")]
+use crate::pclntab::Function;
+#[cfg(feature = "stdlib-signatures")]
+use crate::stdlib::signatures;
 use crate::types::{self, parse_type, KindData, KindName, Type, TFLAG_UNCOMMON};
 use crate::Result;
 
@@ -234,19 +238,40 @@ pub fn signatures_by_pc(
     out
 }
 
-/// A method body's parameters and results as type descriptor addresses, for
-/// callers that build a typed prototype rather than a Go-syntax string.
+/// A function body's parameters and results as type descriptor addresses,
+/// for callers that build a typed prototype rather than a Go-syntax string.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Prototype {
-    /// The receiver's type, the method body's first argument. None when the
-    /// method came from an itab: the body then receives the interface's data
-    /// word, one pointer-sized value whose type the itab does not record.
-    pub receiver: Option<u64>,
+    pub receiver: Receiver,
     pub params: Vec<u64>,
     pub results: Vec<u64>,
     /// The last parameter is the `...T` one, stored as a `[]T`.
     pub variadic: bool,
+}
+
+/// The first argument of a method body, or none for a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Receiver {
+    /// The receiver's type descriptor.
+    Type(u64),
+    /// The method came from an itab: the body receives the interface's data
+    /// word, one pointer-sized value whose type the itab does not record.
+    DataWord,
+    /// A function, not a method.
+    Absent,
+}
+
+impl Receiver {
+    /// The receiver's type descriptor, when it has one.
+    pub fn type_addr(self) -> Option<u64> {
+        match self {
+            Receiver::Type(addr) => Some(addr),
+            Receiver::DataWord | Receiver::Absent => None,
+        }
+    }
 }
 
 /// Build a PC -> prototype map for every method whose funcType decodes, keyed
@@ -281,7 +306,10 @@ pub fn prototypes_by_pc(
             continue;
         }
         let prototype = Prototype {
-            receiver: (m.receiver_type != 0).then_some(m.receiver_type),
+            receiver: match m.receiver_type {
+                0 => Receiver::DataWord,
+                addr => Receiver::Type(addr),
+            },
             params: in_types.clone(),
             results: out_types.clone(),
             variadic: *variadic,
@@ -289,6 +317,146 @@ pub fn prototypes_by_pc(
         out.insert(m.tfn_pc, prototype);
     }
     out
+}
+
+/// A signature to print after a function's name, and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct FunctionSignature {
+    /// `(_0 []uint8) (int, error)` from reflection, `(p []byte) (n int, err
+    /// error)` from the standard library table.
+    pub text: String,
+    pub source: SignatureSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum SignatureSource {
+    /// The method's type in the binary (an uncommon method table or an itab).
+    /// The binary records no parameter names: they are `_0`, `_1`, ...
+    Reflection,
+    /// The standard library table (the `unstrip-stdlib` crate) at this
+    /// release (`go1.22.0`).
+    Stdlib(&'static str),
+}
+
+/// The signatures read from the binary's method tables, by entry PC, marked
+/// as such.
+pub fn from_reflection(reflection: HashMap<u64, String>) -> HashMap<u64, FunctionSignature> {
+    reflection
+        .into_iter()
+        .map(|(pc, text)| {
+            let signature = FunctionSignature {
+                text,
+                source: SignatureSource::Reflection,
+            };
+            (pc, signature)
+        })
+        .collect()
+}
+
+/// Joins the signatures read from the binary with those of the standard
+/// library table, by entry PC. Where both have one, the binary's wins.
+#[cfg(feature = "stdlib-signatures")]
+pub fn with_sources(
+    reflection: HashMap<u64, String>,
+    stdlib: &HashMap<u64, signatures::Signature>,
+) -> HashMap<u64, FunctionSignature> {
+    let mut res = from_reflection(reflection);
+    for (pc, signature) in stdlib {
+        res.entry(*pc).or_insert_with(|| FunctionSignature {
+            text: signature.go_syntax(),
+            source: SignatureSource::Stdlib(signature.release),
+        });
+    }
+    res
+}
+
+/// Typed prototypes for standard library functions, from their table
+/// signatures, keyed by entry PC. A function gets one only when every type
+/// it takes and returns is one `types` holds exactly once, under the name
+/// `reflect` gives it, and every named type in it is the one from the
+/// table's package (no other package in the binary has a type by that
+/// name). Assembly functions, ABI wrappers and names the pclntab repeats are
+/// left out: their arguments may not follow the Go calling convention the
+/// prototype is placed with.
+#[cfg(feature = "stdlib-signatures")]
+pub fn stdlib_prototypes(
+    functions: &[Function],
+    stdlib: &HashMap<u64, signatures::Signature>,
+    types: &[Type],
+) -> HashMap<u64, Prototype> {
+    let mut by_name: HashMap<&str, Vec<u64>> = HashMap::new();
+    let mut named_paths: HashMap<&str, Vec<&str>> = HashMap::new();
+    for t in types {
+        let addrs = by_name.entry(t.name.as_str()).or_default();
+        if !addrs.contains(&t.addr) {
+            addrs.push(t.addr);
+        }
+        if t.named {
+            named_paths
+                .entry(t.name.as_str())
+                .or_default()
+                .push(t.pkg_path.as_str());
+        }
+    }
+    let resolve = |path_type: &str| -> Option<u64> {
+        let (name, named) = signatures::reflect_name(path_type)?;
+        for (path, reflect) in &named {
+            let paths = named_paths.get(reflect.as_str())?;
+            if paths.iter().any(|p| p != path) {
+                return None;
+            }
+        }
+        match by_name.get(name.as_str())?.as_slice() {
+            [addr] => Some(*addr),
+            _ => None,
+        }
+    };
+
+    let mut name_count: HashMap<&str, usize> = HashMap::new();
+    for f in functions {
+        *name_count.entry(f.name.as_str()).or_default() += 1;
+    }
+    let mut res = HashMap::new();
+    for f in functions {
+        let file = f.file.as_deref().unwrap_or("");
+        let plain_go = file.ends_with(".go") && name_count[f.name.as_str()] == 1;
+        if !plain_go {
+            continue;
+        }
+        let Some(signature) = stdlib.get(&f.address) else {
+            continue;
+        };
+        let receiver = match &signature.receiver {
+            Some(receiver) => match resolve(&receiver.path_type) {
+                Some(addr) => Receiver::Type(addr),
+                None => continue,
+            },
+            None => Receiver::Absent,
+        };
+        let params: Option<Vec<u64>> = signature
+            .params
+            .iter()
+            .map(|p| resolve(&p.path_type))
+            .collect();
+        let results: Option<Vec<u64>> = signature
+            .results
+            .iter()
+            .map(|p| resolve(&p.path_type))
+            .collect();
+        let (Some(params), Some(results)) = (params, results) else {
+            continue;
+        };
+        let prototype = Prototype {
+            receiver,
+            params,
+            results,
+            variadic: signature.variadic,
+        };
+        res.insert(f.address, prototype);
+    }
+    res
 }
 
 /// Type-by-address cache. Parsing the same `_type` record N times for N

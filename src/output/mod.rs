@@ -3,6 +3,7 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
+use crate::funcsig::{FunctionSignature, SignatureSource};
 use crate::gobin::GoBinary;
 use crate::pclntab::{Function, Pclntab};
 
@@ -42,8 +43,17 @@ struct FunctionView<'a> {
     start_line: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     signature: Option<&'a str>,
+    /// `reflection` or `stdlib`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_source: Option<&'static str>,
+    /// The standard library table release a `stdlib` signature came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_release: Option<&'static str>,
 }
 
+/// Writes the function listing with each method signature the binary's
+/// method tables give, by entry PC. [`write_function_list`] also takes
+/// signatures from the standard library table.
 pub fn write_functions<W: Write>(
     w: &mut W,
     bin: &GoBinary,
@@ -53,21 +63,54 @@ pub fn write_functions<W: Write>(
     itab_thunks: Option<&std::collections::HashSet<u64>>,
     signatures: Option<&HashMap<u64, String>>,
 ) -> io::Result<()> {
+    let sourced = signatures.map(|s| crate::funcsig::from_reflection(s.clone()));
+    write_function_list(
+        w,
+        bin,
+        pcln,
+        functions,
+        format,
+        itab_thunks,
+        sourced.as_ref(),
+    )
+}
+
+/// Writes the function listing. A signature from the standard library
+/// table is marked `(stdlib go1.N.0)` in text and has `signature_source`
+/// `stdlib` and its `signature_release` in JSON; one from the binary's
+/// method tables is unmarked in text and `reflection` in JSON.
+pub fn write_function_list<W: Write>(
+    w: &mut W,
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    functions: &[Function],
+    format: Format,
+    itab_thunks: Option<&std::collections::HashSet<u64>>,
+    signatures: Option<&HashMap<u64, FunctionSignature>>,
+) -> io::Result<()> {
     match format {
         Format::Text => write_text(w, functions, itab_thunks, signatures),
         Format::Json => {
             let views: Vec<FunctionView<'_>> = functions
                 .iter()
-                .map(|f| FunctionView {
-                    address: f.address,
-                    end: f.size.and_then(|size| f.address.checked_add(size)),
-                    size: f.size,
-                    name: &f.name,
-                    file: f.file.as_deref(),
-                    start_line: f.start_line,
-                    signature: signatures
-                        .and_then(|s| s.get(&f.address))
-                        .map(String::as_str),
+                .map(|f| {
+                    let signature = signatures.and_then(|s| s.get(&f.address));
+                    let (source, release) = match signature.map(|s| s.source) {
+                        Some(SignatureSource::Reflection) => (Some("reflection"), None),
+                        Some(SignatureSource::Stdlib(release)) => (Some("stdlib"), Some(release)),
+                        None => (None, None),
+                    };
+                    FunctionView {
+                        address: f.address,
+                        end: f.size.and_then(|size| f.address.checked_add(size)),
+                        size: f.size,
+                        name: &f.name,
+                        file: f.file.as_deref(),
+                        start_line: f.start_line,
+                        signature: signature.map(|s| s.text.as_str()),
+                        signature_source: source,
+                        signature_release: release,
+                    }
                 })
                 .collect();
             let report = Report {
@@ -89,7 +132,7 @@ fn write_text<W: Write>(
     w: &mut W,
     functions: &[Function],
     itab_thunks: Option<&std::collections::HashSet<u64>>,
-    signatures: Option<&HashMap<u64, String>>,
+    signatures: Option<&HashMap<u64, FunctionSignature>>,
 ) -> io::Result<()> {
     let name_width = functions
         .iter()
@@ -101,9 +144,10 @@ fn write_text<W: Write>(
     for f in functions {
         let file = f.file.as_deref().unwrap_or("");
         let mut name_col = f.name.clone();
-        if let Some(sigs) = signatures {
-            if let Some(sig) = sigs.get(&f.address) {
-                name_col.push_str(sig);
+        if let Some(signature) = signatures.and_then(|s| s.get(&f.address)) {
+            name_col.push_str(&signature.text);
+            if let SignatureSource::Stdlib(release) = signature.source {
+                name_col.push_str(&format!("  (stdlib {release})"));
             }
         }
         // Mark the compiler's `(*T).M` wrappers that are wired up as

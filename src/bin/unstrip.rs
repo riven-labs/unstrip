@@ -6,11 +6,14 @@ use clap::{Parser, ValueEnum};
 
 use unstrip::buildinfo::BuildInfo;
 use unstrip::export;
+use unstrip::funcsig::{FunctionSignature, SignatureSource};
 use unstrip::gobin::GoBinary;
 use unstrip::itabs;
 use unstrip::moduledata::ModuleData;
-use unstrip::output::{go_version, write_functions, write_triage, Format};
+use unstrip::output::{go_version, write_function_list, write_triage, Format};
 use unstrip::pclntab::Pclntab;
+#[cfg(feature = "stdlib-signatures")]
+use unstrip::stdlib::signatures as stdsigs;
 use unstrip::types;
 
 #[derive(Parser)]
@@ -207,9 +210,11 @@ struct Args {
     #[arg(long, help_heading = "Output")]
     no_garble_warning: bool,
 
-    /// Skip method-signature recovery. Default lists every method with its
+    /// Skip signature recovery. Default lists every method with its
     /// Go-syntax signature appended (parameters and return types recovered
-    /// from the type tables); this flag drops back to bare function names.
+    /// from the type tables), and every standard library function the Go
+    /// release's table lists with its declared signature, marked
+    /// `(stdlib go1.N.P)`; this flag drops back to bare function names.
     #[arg(long, help_heading = "Output")]
     no_signatures: bool,
 
@@ -736,6 +741,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 (Some(location), true) => entries.push(AddrEntry::Found {
                     location,
                     signature: None,
+                    signature_source: None,
+                    signature_release: None,
                 }),
                 (Some(location), false) => write_location(&mut out, &location, "")?,
                 (None, true) => entries.push(AddrEntry::Missing {
@@ -785,23 +792,24 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         };
 
-        // Resolve the physical frame's signature when signatures are on
-        // and moduledata is recoverable. The signature attaches to the
-        // bottom-most (physical) frame; inlined frames above carry only
-        // file:line.
+        // Resolve the physical frame's signature when signatures are on.
+        // The signature attaches to the bottom-most (physical) frame;
+        // inlined frames above carry only file:line.
         let signatures = if args.no_signatures {
             None
         } else {
-            md_opt.as_ref().map(|md| compute_signatures(&bin, md))
+            let functions = pcln_with_inline.functions().unwrap_or_default();
+            Some(compute_signatures(&bin, md_opt.as_ref(), &functions))
         };
-        let physical_sig = signatures
-            .as_ref()
-            .and_then(|s| s.get(&location.entry).cloned())
-            .unwrap_or_default();
+        let physical = signatures.as_ref().and_then(|s| s.get(&location.entry));
+        let physical_sig = physical.map(signature_suffix).unwrap_or_default();
 
         if matches!(args.format, OutFormat::Json) {
+            let (signature_source, signature_release) = signature_source(physical);
             let entry = AddrEntry::Found {
-                signature: (!physical_sig.is_empty()).then_some(physical_sig.as_str()),
+                signature: physical.map(|s| s.text.as_str()),
+                signature_source,
+                signature_release,
                 location,
             };
             serde_json::to_writer_pretty(&mut out, &entry)?;
@@ -1318,15 +1326,14 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let xref_signatures = if args.no_signatures {
             std::collections::HashMap::new()
         } else {
-            ModuleData::locate(&bin)
-                .ok()
-                .map(|md| compute_signatures(&bin, &md))
-                .unwrap_or_default()
+            let md = ModuleData::locate(&bin).ok();
+            let functions = pcln.functions().unwrap_or_default();
+            compute_signatures(&bin, md.as_ref(), &functions)
         };
         let sig_for_node = |n: &unstrip::xrefs::XrefNode| -> String {
             n.addr
                 .and_then(|a| xref_signatures.get(&a))
-                .cloned()
+                .map(signature_suffix)
                 .unwrap_or_default()
         };
 
@@ -1649,9 +1656,22 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     // (useful for diff-friendly listings or when the operator wants the
     // smallest text-column width). The signature map is keyed by
     // function entry PC; the writer looks up each function and appends
-    // its rendered Go-syntax signature when found.
-    let signatures: Option<std::collections::HashMap<u64, String>> = match &md_opt {
-        Some(md) if !args.no_signatures => Some(compute_signatures(&bin, md)),
+    // its rendered Go-syntax signature when found. Standard library
+    // functions take theirs from the table, which needs no moduledata.
+    let signatures = match args.no_signatures {
+        false => Some(compute_signatures(&bin, md_opt.as_ref(), &functions)),
+        true => None,
+    };
+    // The prototypes judge a name by every function that carries it, so they
+    // are built before --show drops any.
+    let exporting = matches!(
+        args.format,
+        OutFormat::Ida | OutFormat::Ghidra | OutFormat::Binja
+    );
+    let prototypes = match &md_opt {
+        Some(md) if exporting && !args.no_signatures => {
+            Some(compute_prototypes(&bin, md, &functions))
+        }
         _ => None,
     };
 
@@ -1667,9 +1687,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 OutFormat::Binja => export::Target::BinaryNinja,
                 _ => unreachable!(),
             };
-            let (prototypes, export_types) = match &md_opt {
-                Some(md) if !args.no_signatures => compute_prototypes(&bin, md),
-                _ => (std::collections::HashMap::new(), recovered_types.clone()),
+            let (prototypes, export_types) = match prototypes {
+                Some(computed) => computed,
+                None => (std::collections::HashMap::new(), recovered_types.clone()),
             };
             let mut export = export::Export::new(&functions, "unstrip");
             export.types = &export_types;
@@ -1687,7 +1707,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             export::write(&mut out, target, &export)?;
         }
         plain => {
-            write_functions(
+            write_function_list(
                 &mut out,
                 &bin,
                 &pcln,
@@ -1768,10 +1788,12 @@ fn write_unreadable<W: Write>(w: &mut W, why: &unstrip::triage::Unreadable) -> i
     )
 }
 
-/// Build a PC -> Go-syntax-signature map for the whole binary. Best-effort:
-/// returns an empty map when type or itab recovery fails. Callers should
-/// pre-check `args.no_signatures` and skip this call entirely when the
-/// operator opted out.
+/// Build a PC -> signature map for the whole binary: the methods the type
+/// and itab tables give (when moduledata reads), then the standard library
+/// functions the table lists ([`stdlib_signatures`]). Best-effort: a part
+/// that does not read adds nothing. Callers should pre-check
+/// `args.no_signatures` and skip this call entirely when the operator opted
+/// out.
 ///
 /// Uses `Mode::Full` for type recovery rather than `Mode::Focused`. The
 /// focused walk follows typelinks and child references, which misses
@@ -1785,21 +1807,86 @@ fn write_unreadable<W: Write>(w: &mut W, why: &unstrip::triage::Unreadable) -> i
 /// (never stored as `any`, never reflected on, never used as an
 /// interface value). Methods on such types appear in pclntab (so the
 /// function listing names them) but have no `_type.uncommon().methods`
-/// entry, so their signatures are unrecoverable from a stripped binary
-/// without DWARF.
-fn compute_signatures(bin: &GoBinary, md: &ModuleData) -> std::collections::HashMap<u64, String> {
-    let (methods, mut cache) = recover_methods(bin, md);
-    unstrip::funcsig::signatures_by_pc(&methods, &mut cache)
+/// entry, so outside the standard library their signatures are
+/// unrecoverable from a stripped binary without DWARF.
+fn compute_signatures(
+    bin: &GoBinary,
+    md: Option<&ModuleData>,
+    functions: &[unstrip::Function],
+) -> std::collections::HashMap<u64, FunctionSignature> {
+    let reflection = match md {
+        Some(md) => {
+            let (methods, mut cache, _) = recover_methods(bin, md);
+            unstrip::funcsig::signatures_by_pc(&methods, &mut cache)
+        }
+        None => std::collections::HashMap::new(),
+    };
+    join_stdlib_signatures(bin, functions, reflection)
 }
 
-/// Every method from the type and itab tables, and a type cache seeded with
-/// the types they came from.
+/// The method-table signatures joined with the standard library table's.
+#[cfg(feature = "stdlib-signatures")]
+fn join_stdlib_signatures(
+    bin: &GoBinary,
+    functions: &[unstrip::Function],
+    reflection: std::collections::HashMap<u64, String>,
+) -> std::collections::HashMap<u64, FunctionSignature> {
+    unstrip::funcsig::with_sources(reflection, &stdlib_signatures(bin, functions))
+}
+
+/// Built without the `stdlib-signatures` feature: the method tables only.
+#[cfg(not(feature = "stdlib-signatures"))]
+fn join_stdlib_signatures(
+    _bin: &GoBinary,
+    _functions: &[unstrip::Function],
+    reflection: std::collections::HashMap<u64, String>,
+) -> std::collections::HashMap<u64, FunctionSignature> {
+    unstrip::funcsig::from_reflection(reflection)
+}
+
+/// The standard library table's declarations for the functions it lists, at
+/// the release the build info records. Empty when the build info does not
+/// read or names a release before go1.15.
+#[cfg(feature = "stdlib-signatures")]
+fn stdlib_signatures(
+    bin: &GoBinary,
+    functions: &[unstrip::Function],
+) -> std::collections::HashMap<u64, stdsigs::Signature> {
+    match stdsigs::context(bin, functions) {
+        Some((release, platform)) => stdsigs::by_pc(functions, release, &platform),
+        None => std::collections::HashMap::new(),
+    }
+}
+
+/// The signature as the text outputs append it to a name: a standard
+/// library one is followed by `  (stdlib go1.N.0)`.
+fn signature_suffix(signature: &FunctionSignature) -> String {
+    match signature.source {
+        SignatureSource::Stdlib(release) => format!("{}  (stdlib {release})", signature.text),
+        _ => signature.text.clone(),
+    }
+}
+
+/// `signature_source` and `signature_release` for the JSON outputs.
+fn signature_source(
+    signature: Option<&FunctionSignature>,
+) -> (Option<&'static str>, Option<&'static str>) {
+    match signature.map(|s| s.source) {
+        Some(SignatureSource::Stdlib(release)) => (Some("stdlib"), Some(release)),
+        Some(_) => (Some("reflection"), None),
+        None => (None, None),
+    }
+}
+
+/// Every method from the type and itab tables, a type cache seeded with
+/// the types they came from, and those types.
 fn recover_methods<'a>(
     bin: &'a GoBinary,
     md: &'a ModuleData,
 ) -> (
     Vec<unstrip::funcsig::RecoveredMethod>,
     unstrip::funcsig::TypeCache<'a>,
+    Vec<types::Type>,
 ) {
     let recovered_types = types::recover_with_mode(bin, md, types::Mode::Full).unwrap_or_default();
     let recovered_itabs = itabs::recover_all(bin, md).unwrap_or_default();
@@ -1809,29 +1896,60 @@ fn recover_methods<'a>(
     let merged = unstrip::funcsig::merge_methods(from_types, from_itabs);
     let mut cache = unstrip::funcsig::TypeCache::new(bin, md);
     cache.seed_from(&recovered_types);
-    (merged, cache)
+    (merged, cache, recovered_types)
 }
 
 /// Typed prototypes for the RE-tool scripts, and the types the scripts
 /// declare: the linked ones plus every type a prototype refers to, which
-/// typelinks does not always reach.
+/// typelinks does not always reach. Methods take theirs from the binary's
+/// method tables; standard library functions the table lists, where the
+/// binary has every type they name, from the table.
 fn compute_prototypes(
     bin: &GoBinary,
     md: &ModuleData,
+    functions: &[unstrip::Function],
 ) -> (
     std::collections::HashMap<u64, unstrip::funcsig::Prototype>,
     Vec<types::Type>,
 ) {
-    let (methods, mut cache) = recover_methods(bin, md);
-    let prototypes = unstrip::funcsig::prototypes_by_pc(&methods, &mut cache);
+    let (methods, mut cache, recovered_types) = recover_methods(bin, md);
+    let mut prototypes = unstrip::funcsig::prototypes_by_pc(&methods, &mut cache);
+    add_stdlib_prototypes(bin, functions, &recovered_types, &mut prototypes);
     let roots: Vec<u64> = prototypes
         .values()
-        .flat_map(|p| p.receiver.iter().chain(&p.params).chain(&p.results))
-        .copied()
+        .flat_map(|p| {
+            let args = p.params.iter().chain(&p.results).copied();
+            p.receiver.type_addr().into_iter().chain(args)
+        })
         .collect();
     let types =
         types::recover_with_roots(bin, md, types::Mode::Focused, &roots).unwrap_or_default();
     (prototypes, types)
+}
+
+/// Adds the standard library table's prototypes for the PCs the method
+/// tables gave none.
+#[cfg(feature = "stdlib-signatures")]
+fn add_stdlib_prototypes(
+    bin: &GoBinary,
+    functions: &[unstrip::Function],
+    types: &[types::Type],
+    prototypes: &mut std::collections::HashMap<u64, unstrip::funcsig::Prototype>,
+) {
+    let stdlib = stdlib_signatures(bin, functions);
+    for (pc, prototype) in unstrip::funcsig::stdlib_prototypes(functions, &stdlib, types) {
+        prototypes.entry(pc).or_insert(prototype);
+    }
+}
+
+/// Built without the `stdlib-signatures` feature: nothing to add.
+#[cfg(not(feature = "stdlib-signatures"))]
+fn add_stdlib_prototypes(
+    _bin: &GoBinary,
+    _functions: &[unstrip::Function],
+    _types: &[types::Type],
+    _prototypes: &mut std::collections::HashMap<u64, unstrip::funcsig::Prototype>,
+) {
 }
 
 /// The convention the binary's Go code was compiled for. amd64 moved to
@@ -2053,6 +2171,11 @@ enum AddrEntry<'a> {
         location: unstrip::pclntab::PcLocation,
         #[serde(skip_serializing_if = "Option::is_none")]
         signature: Option<&'a str>,
+        /// `reflection` or `stdlib`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signature_source: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signature_release: Option<&'static str>,
     },
     Missing {
         pc: u64,

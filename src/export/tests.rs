@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::funcsig::Receiver;
 use crate::types::{InterfaceMethod, KindData, StructField};
 
 fn scalar(addr: u64, name: &str, kind: KindName, size: u64) -> Type {
@@ -244,7 +245,10 @@ fn c_identifiers_hold_only_letters_digits_and_underscores() {
 
 fn prototype(receiver: Option<u64>, params: &[u64], results: &[u64]) -> Prototype {
     Prototype {
-        receiver,
+        receiver: match receiver {
+            Some(addr) => Receiver::Type(addr),
+            None => Receiver::DataWord,
+        },
         params: params.to_vec(),
         results: results.to_vec(),
         variadic: false,

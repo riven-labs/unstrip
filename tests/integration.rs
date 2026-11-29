@@ -2618,8 +2618,10 @@ fn ghidra_prototypes_place_arguments_per_go_abi() {
         let prototypes = unstrip::funcsig::prototypes_by_pc(&methods, &mut cache);
         let roots: Vec<u64> = prototypes
             .values()
-            .flat_map(|p| p.receiver.iter().chain(&p.params).chain(&p.results))
-            .copied()
+            .flat_map(|p| {
+            let args = p.params.iter().chain(&p.results).copied();
+            p.receiver.type_addr().into_iter().chain(args)
+        })
             .collect();
         let export_types =
             types::recover_with_roots(&bin, &md, types::Mode::Focused, &roots).expect("types");
@@ -2746,4 +2748,92 @@ fn goresym_document_lists_every_function_with_its_end() {
         }
         assert_eq!(value["TabMeta"]["PointerSize"], bin.ptr_size as u64);
     }
+}
+
+/// Standard library functions take their signature from the table at the
+/// release the build info names, the binary's own method tables keep
+/// theirs, and a function the table cannot vouch for gets none.
+#[test]
+#[cfg(feature = "stdlib-signatures")]
+fn stdlib_functions_take_the_table_signature_of_their_release() {
+    let Some(path) = fixture("hello.go122.stripped") else {
+        return;
+    };
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
+        .arg(&path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run unstrip");
+    assert!(out.status.success(), "unstrip --format json failed");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let functions = report["functions"].as_array().expect("functions");
+    let find = |name: &str| {
+        functions
+            .iter()
+            .find(|f| f["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is in the binary"))
+    };
+
+    let fprintln = find("fmt.Fprintln");
+    assert_eq!(
+        fprintln["signature"], "(w io.Writer, a ...any) (n int, err error)",
+        "the declaration, parameter names included"
+    );
+    assert_eq!(fprintln["signature_source"], "stdlib");
+    assert_eq!(
+        fprintln["signature_release"], "go1.22.12",
+        "the patch release the fixture was built with"
+    );
+
+    let memmove = find("runtime.memmove");
+    assert_eq!(
+        memmove["signature"], "(to unsafe.Pointer, from unsafe.Pointer, n uintptr)",
+        "an assembly body takes its Go declaration"
+    );
+
+    let write = find("os.(*File).Write");
+    assert_eq!(write["signature"], "(_0 []uint8) (int, error)");
+    assert_eq!(
+        write["signature_source"], "reflection",
+        "the binary's method table wins over the table"
+    );
+
+    let poll_close = find("internal/poll.runtime_pollClose");
+    assert!(
+        poll_close.get("signature").is_none(),
+        "the body is runtime's, linked under internal/poll's name, with other parameter types"
+    );
+
+    let script = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
+        .arg(&path)
+        .args(["--format", "ghidra"])
+        .output()
+        .expect("run unstrip");
+    let script = String::from_utf8(script.stdout).expect("utf-8 script");
+    let fprintln_addr = fprintln["address"].as_u64().unwrap();
+    let memmove_addr = memmove["address"].as_u64().unwrap();
+    let proto = |addr: u64| {
+        script
+            .lines()
+            .find(|line| line.starts_with(&format!("_proto(0x{addr:x},")))
+    };
+    assert_eq!(
+        proto(fprintln_addr),
+        Some(format!(
+            "_proto(0x{fprintln_addr:x}, 'struct GoResults_int_error f(struct GoIface p0, struct GoSlice p1);', \
+             [('p0', [('RBX', 8), ('RAX', 8)]), ('p1', [('RSI', 8), ('RDI', 8), ('RCX', 8)])], \
+             [('RCX', 8), ('RBX', 8), ('RAX', 8)], 'abi-internal')"
+        ))
+        .as_deref(),
+        "no receiver, the interface and slice in registers as ABIInternal assigns them"
+    );
+    assert_eq!(
+        proto(memmove_addr),
+        None,
+        "an assembly function keeps its signature in the comment only"
+    );
+    assert!(
+        script.contains("signature: Go go1.22.12 standard library"),
+        "the comment names the table release"
+    );
 }

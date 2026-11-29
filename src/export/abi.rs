@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use crate::funcsig::Prototype;
+use crate::funcsig::{Prototype, Receiver};
 use crate::types::{KindData, KindName, Type};
 
 use super::c::{packed, CTypes, Decl};
@@ -78,9 +78,10 @@ pub(super) fn place(
     };
     let mut args: Vec<(String, &Type)> = Vec::new();
     match prototype.receiver {
-        Some(addr) => args.push(("recv".to_string(), ctypes.get(addr)?)),
+        Receiver::Type(addr) => args.push(("recv".to_string(), ctypes.get(addr)?)),
         // An itab slot's receiver is the interface's data word.
-        None => args.push(("recv".to_string(), &receiver_word)),
+        Receiver::DataWord => args.push(("recv".to_string(), &receiver_word)),
+        Receiver::Absent => (),
     }
     for (i, addr) in prototype.params.iter().enumerate() {
         args.push((format!("p{i}"), ctypes.get(*addr)?));

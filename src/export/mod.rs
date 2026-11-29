@@ -1,4 +1,4 @@
-//! Scripts that apply recovered names, types, prototypes and labels inside a
+//! Scripts that apply recovered na            let signature = export.signatures.and_then(|m| m.get(&f.address));es, types, prototypes and labels inside a
 //! reverse engineering tool: IDA (IDAPython), Ghidra (PyGhidra) and Binary
 //! Ninja.
 //!
@@ -16,10 +16,13 @@
 //!   description.
 //! - Functions: the Go name as the label (sanitized for IDA, which rejects
 //!   Go punctuation), with the full Go name, signature and file:line as the
-//!   comment. An ABI wrapper and its target share a pclntab name; the ABI0
+//!   comment, which also names the table release of a standard library
+//!   signature. An ABI wrapper and its target share a pclntab name; the ABI0
 //!   one of the pair gets the `.abi0` suffix the Go linker gives it.
 //! - Prototypes, Ghidra only: parameter and result types with the storage
-//!   Go's ABI gives them, set as custom storage. No C calling convention
+//!   Go's ABI gives them, set as custom storage, for methods from the
+//!   binary's method tables and for standard library functions from the
+//!   table in the `unstrip-stdlib` crate. No C calling convention
 //!   describes Go's, and IDA and Binary Ninja could not be checked here, so
 //!   those two keep the signature in the comment only.
 //! - Labels: itabs, type descriptors and moduledata under the linker's names.
@@ -30,7 +33,7 @@ mod c;
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-use crate::funcsig::Prototype;
+use crate::funcsig::{FunctionSignature, Prototype, SignatureSource};
 use crate::itabs::Itab;
 use crate::pclntab::Function;
 use crate::types::{KindName, Type};
@@ -80,8 +83,9 @@ pub struct Export<'a> {
     /// Recovered types: every struct becomes a C declaration, every named
     /// type a descriptor label. Prototype types must be in here too.
     pub types: &'a [Type],
-    /// Go-syntax signature by entry PC, for the function comments.
-    pub signatures: Option<&'a HashMap<u64, String>>,
+    /// Go-syntax signature by entry PC, for the function comments. A
+    /// signature from the standard library table says so in the comment.
+    pub signatures: Option<&'a HashMap<u64, FunctionSignature>>,
     /// Typed prototypes by entry PC, applied where the tool can place them.
     pub prototypes: Option<&'a HashMap<u64, Prototype>>,
     pub abi: Abi,
@@ -129,9 +133,10 @@ pub fn write_script<W: Write>(
     signatures: Option<&HashMap<u64, String>>,
     generator: &str,
 ) -> io::Result<()> {
+    let sourced = signatures.map(|s| crate::funcsig::from_reflection(s.clone()));
     let mut export = Export::new(funcs, generator);
     export.types = types;
-    export.signatures = signatures;
+    export.signatures = sourced.as_ref();
     // Without a pointer size given, a pointer type's size says it.
     if let Some(t) = types.iter().find(|t| t.kind == KindName::Pointer) {
         if t.size == 4 {
@@ -256,10 +261,7 @@ impl Plan {
                 Some((name, note)) => (name.as_str(), Some(note.as_str())),
                 None => (f.name.as_str(), None),
             };
-            let signature = export
-                .signatures
-                .and_then(|m| m.get(&f.address))
-                .map(String::as_str);
+            let signature = export.signatures.and_then(|m| m.get(&f.address));
             let comment = function_comment(f, signature, note);
             functions.push((f.address, label(go_label), comment));
         }
@@ -406,12 +408,20 @@ fn abi_wrapper_names(functions: &[Function]) -> HashMap<u64, (String, String)> {
     res
 }
 
-/// The function comment: `go: <full name><signature>`, then the ABI note
-/// and `<file>:<line>` when known.
-fn function_comment(f: &Function, signature: Option<&str>, note: Option<&str>) -> String {
+/// The function comment: `go: <full name><signature>`, then the release of
+/// the standard library table a signature came from, the ABI note and
+/// `<file>:<line>` when known.
+fn function_comment(
+    f: &Function,
+    signature: Option<&FunctionSignature>,
+    note: Option<&str>,
+) -> String {
     let mut res = format!("go: {}", f.name);
-    if let Some(sig) = signature {
-        res.push_str(sig);
+    if let Some(signature) = signature {
+        res.push_str(&signature.text);
+        if let SignatureSource::Stdlib(release) = signature.source {
+            res.push_str(&format!("\nsignature: Go {release} standard library"));
+        }
     }
     if let Some(note) = note {
         res.push('\n');
