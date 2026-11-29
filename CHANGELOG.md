@@ -297,9 +297,21 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   in. The runtime's itab has it at 24 on 64-bit from Go 1.10 and at 32 on Go
   1.7 to 1.9 (`runtime2.go`, then `internal/abi.ITab`). On arm64 a call
   through slot 2 was reported as a call to the method in slot 0, and calls
-  through slots 0 and 1 were not found; on a Go 1.24 arm64 build
-  `main.(*Beacon).Run` now shows its `t.Name()` call. The offset is the new
+  through slots 0 and 1 were not found. The offset is the new
   `Itab::fun_offset`.
+- `--xref` and `callsites::find` on arm64 reported every `LDR Xt, [Xn,
+  #off]; BLR Xt` pair as a call through that slot of the itab asked about,
+  whatever Xn held, so a call through any interface's slot 0 was listed
+  under each method in a slot 0. A call is reported now only where the
+  function builds the itab's address with `ADRP` and `ADD` and that
+  register reaches the `LDR` of the slot, followed through copies, stack
+  slots and paths that meet; it goes through the itab on at least one path.
+  On linux/arm64 builds of `testdata/beacon` (Go 1.24.13) and
+  `testdata/typeid` (Go 1.26.8), with symbols so that `go tool objdump`
+  reads them, the 70 and 28 calls reported over every
+  itab slot are exactly the ones a backward search over `go tool objdump`
+  of the same builds finds. An interface value read from memory does not
+  name its itab, so most interface calls are not reported.
 - `--itabs` marked every itab `(reachable)` whatever the code did: its data
   pass read `itablinks`, which lists every itab. An itab is reachable now
   when an instruction names an address inside it or a data word other than

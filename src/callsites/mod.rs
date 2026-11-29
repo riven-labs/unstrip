@@ -12,18 +12,18 @@
 //!   requested address. Covers 80-90% of call sites on a typical Go
 //!   build. On 386 each function is decoded from its entry instead of
 //!   swept byte by byte.
-//! - **Scanner 2**, amd64 and arm64: direct `CALL [rip+disp32]`
-//!   (opcode FF 15) sites whose resolved effective address lands
-//!   inside a known itab method slot. Strict-only precision: the
-//!   rare-but-deterministic shape where the compiler emits the
-//!   indirect call directly off RIP. The much more common encoding
-//!   loads the slot pointer into a register first and then calls
-//!   through the register, which requires basic-block tracking we
-//!   deliberately do not ship.
+//! - **Scanner 2**, amd64 and arm64: calls through a method slot of a
+//!   known itab. On amd64 that is `CALL [rip+disp32]` landing on the
+//!   slot, a form stock Go output does not use. On arm64 each function
+//!   is decoded from its entry and a register is followed from the
+//!   `ADRP` and `ADD` that build the itab's address, through copies and
+//!   stack slots, to the `LDR` of the slot and the `BLR` through it;
+//!   where paths meet, a register may hold an itab from any of them.
 //!
-//! The failure mode is "misses real indirect calls," never "false
-//! positive." Recall on Scanner 2 is honestly closer to "free hits
-//! when the compiler chose this form" than to a coverage promise.
+//! A reported indirect call goes through that itab's slot on at least
+//! one path through the function. A call whose itab comes from memory
+//! (an interface value in a variable, a field or an argument) names no
+//! itab and is not reported, and that is most interface calls.
 
 use serde::Serialize;
 
@@ -80,12 +80,10 @@ pub enum CallKind {
     /// call sites on a typical build because the compiler prefers
     /// PC-relative direct calls when the callee is statically known.
     Direct,
-    /// Direct indirect call through a known itab method slot:
-    /// `CALL [rip + itab + 24 + 8 * method_index]` (Go 1.10 and later). Rare in real
-    /// Go output (the compiler usually goes through a register, which
-    /// requires basic-block tracking we deliberately don't do), but
-    /// it's free to detect because the opcode shape is fixed.
-    /// Populated by Scanner 2.
+    /// A call through a method slot of a known itab: on amd64
+    /// `CALL [rip + itab + fun_offset + 8 * method_index]`, on arm64 a
+    /// `BLR` through the slot loaded from a register the function set
+    /// to the itab's address on some path. Populated by Scanner 2.
     IndirectItab {
         itab_addr: u64,
         method_index: usize,
@@ -161,10 +159,14 @@ pub fn find(
         Arch::Aarch64 => scan_direct_arm64,
         _ => unreachable!("arch gate above"),
     };
-    let scan_indirect = match bin.arch {
-        Arch::X86_64 => scan_indirect_itab_for_slot_amd64,
-        Arch::Aarch64 => scan_indirect_itab_for_slot_arm64,
-        _ => unreachable!("arch gate above"),
+    let scan_indirect = |it: &Itab, idx: usize, out: &mut Vec<CallSite>| -> Result<()> {
+        match bin.arch {
+            Arch::X86_64 => {
+                scan_indirect_itab_for_slot_amd64(text_bytes, text_start, it, idx, pcln, out);
+                Ok(())
+            }
+            _ => scan_indirect_itab_for_slot_arm64(bin, pcln, it, idx, out),
+        }
     };
 
     let mut out = Vec::new();
@@ -175,7 +177,7 @@ pub fn find(
             for it in itabs {
                 for (idx, m) in it.methods.iter().enumerate() {
                     if m.concrete_fn == target_addr {
-                        scan_indirect(text_bytes, text_start, it, idx, pcln, &mut out);
+                        scan_indirect(it, idx, &mut out)?;
                     }
                 }
             }
@@ -185,7 +187,7 @@ pub fn find(
             for it in itabs {
                 for (idx, m) in it.methods.iter().enumerate() {
                     if m.concrete_fn == *addr {
-                        scan_indirect(text_bytes, text_start, it, idx, pcln, &mut out);
+                        scan_indirect(it, idx, &mut out)?;
                     }
                 }
             }
@@ -203,7 +205,7 @@ pub fn find(
                      requires the address to match a recovered itab base"
                     ))
                 })?;
-            scan_indirect(text_bytes, text_start, it, *method_index, pcln, &mut out);
+            scan_indirect(it, *method_index, &mut out)?;
         }
     }
     Ok(out)
@@ -379,100 +381,255 @@ fn scan_direct_arm64(
     }
 }
 
-/// arm64 indirect-itab dispatch (best-effort): the compiler loads an
-/// itab method slot's pointer with `LDR Xt, [Xn, #imm]` (unsigned-
-/// offset variant) and then calls through it with `BLR Xt`. The two
-/// instructions must be adjacent and the BLR must call through the
-/// SAME register the LDR wrote. Real Go arm64 codegen uses several
-/// other dispatch patterns this matcher does not cover (e.g. LDR with
-/// register-offset variants, intervening ADRP/ADD pairs, ABIInternal
-/// shuffling); for those the matcher silently misses the call site
-/// rather than fabricating a false positive. Direct-CALL coverage on
-/// arm64 is solid; indirect-itab coverage is partial pending a real
-/// disassembler integration.
+/// arm64 calls through slot `method_index` of `itab`, where the code names
+/// the itab: within straight-line code a register gets the itab's address
+/// from `ADRP` and `ADD` (or a copy of such a register, or a stack slot one
+/// was stored to), a `LDR` at the slot's offset from that register gets the
+/// method, and a `BLR` calls through the loaded register. Each function is
+/// decoded from its entry.
 ///
-/// LDR (immediate, unsigned offset, 64-bit):
-///   `1111 1001 01ii iiii iiii ii nn nnnt tttt`
-///   top 10 bits = `1111100101`, imm = bits[21:10] * 8 (for 64-bit).
-///   Rn = bits[9:5], Rt = bits[4:0].
-///
-/// BLR Xt:
-///   `1101 0110 0011 1111 0000 00nn nnn0 0000` (Rn = bits[9:5]).
-///
-/// Strict-only: the LDR must immediately precede the BLR and the BLR
-/// must call through the SAME register the LDR wrote. We don't track
-/// data flow further. Misses the more elaborate Go codegen paths;
-/// never produces a false positive because the load-immediate
-/// resolves to the slot address or it doesn't.
+/// A call whose itab comes from memory (an interface value in a variable, a
+/// field, a slice or an argument) is not reported: the code does not say
+/// which itab it is. That is most interface calls.
 fn scan_indirect_itab_for_slot_arm64(
-    text_bytes: &[u8],
-    text_start: u64,
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
     itab: &Itab,
     method_index: usize,
-    pcln: &Pclntab<'_>,
     out: &mut Vec<CallSite>,
-) {
-    let slot_offset_into_itab = itab.fun_offset + (method_index as u64) * ITAB_SLOT_BYTES;
+) -> Result<()> {
+    let slot = itab.fun_offset as i64 + method_index as i64 * ITAB_SLOT_BYTES as i64;
     let method_name = itab
         .methods
         .get(method_index)
         .map(|m| m.interface_method.clone());
-
-    let mut i = 0usize;
-    while i + 8 <= text_bytes.len() {
-        let ldr = u32::from_le_bytes(text_bytes[i..i + 4].try_into().unwrap());
-        let blr = u32::from_le_bytes(text_bytes[i + 4..i + 8].try_into().unwrap());
-
-        // LDR (immediate, unsigned offset, 64-bit) opcode prefix.
-        if (ldr >> 22) != 0b11_1110_0101 {
-            i += 4;
+    for func in pcln.functions()? {
+        let Some(code) = func
+            .size
+            .and_then(|size| disasm::function_code(bin, func.address, size))
+        else {
             continue;
+        };
+        let words: Vec<(u64, u32)> = code
+            .chunks_exact(4)
+            .enumerate()
+            .map(|(k, w)| {
+                let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                (func.address + 4 * k as u64, word)
+            })
+            .collect();
+        for call_site in itab_slot_calls_arm64(&words, itab.addr, slot) {
+            out.push(CallSite {
+                call_site,
+                caller_name: Some(func.name.clone()),
+                caller_addr: Some(func.address),
+                kind: CallKind::IndirectItab {
+                    itab_addr: itab.addr,
+                    method_index,
+                    method_name: method_name.clone(),
+                },
+            });
         }
-        // BLR Xn opcode prefix.
-        if (blr & 0xff_ff_fc_1f) != 0xd6_3f_00_00 {
-            i += 4;
-            continue;
-        }
-
-        let ldr_rt = ldr & 0b11111;
-        // ldr_rn (the base register) is the iface-loaded itab base; we
-        // do not validate it (we cannot without data-flow tracking), we
-        // only require the load offset to equal the slot's offset.
-        let _ldr_rn = (ldr >> 5) & 0b11111;
-        let ldr_imm12 = (ldr >> 10) & 0xfff;
-        let load_offset = (ldr_imm12 as u64) * 8;
-
-        let blr_rn = (blr >> 5) & 0b11111;
-        if blr_rn != ldr_rt {
-            i += 4;
-            continue;
-        }
-
-        // The LDR offset must equal the itab slot's offset into its
-        // base register. We don't know Rn's value statically; the
-        // strict match is "the load offset equals the slot's offset
-        // from the itab base". For dispatch through a register that
-        // already holds the itab base, that's the exact match.
-        if load_offset != slot_offset_into_itab {
-            i += 4;
-            continue;
-        }
-
-        // Match. Record the BLR (the actual call) as the call site.
-        let call_site_va = text_start + (i + 4) as u64;
-        let caller = pcln.lookup(call_site_va);
-        out.push(CallSite {
-            call_site: call_site_va,
-            caller_name: caller.as_ref().map(|f| f.name.clone()),
-            caller_addr: caller.as_ref().map(|f| f.address),
-            kind: CallKind::IndirectItab {
-                itab_addr: itab.addr,
-                method_index,
-                method_name: method_name.clone(),
-            },
-        });
-        i += 8;
     }
+    Ok(())
+}
+
+/// One thing a register or stack slot may hold on some path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fact {
+    /// An address built by `ADRP`, and `ADD` after it.
+    Addr(u64),
+    /// The word at `offset` from such an address.
+    Word { base: u64, offset: i64 },
+}
+
+/// The facts a register or stack slot may hold, sorted. Past this many the
+/// scanner forgets them.
+type Facts = Vec<Fact>;
+const MAX_FACTS: usize = 8;
+
+/// What every register and stack slot may hold at one instruction. A
+/// register or slot that is not here holds nothing the scanner can name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct State {
+    regs: std::collections::BTreeMap<u8, Facts>,
+    stack: std::collections::BTreeMap<i64, Facts>,
+}
+
+impl State {
+    /// What may hold where two paths meet: what either path may hold.
+    fn join(&mut self, other: &State) {
+        join_map(&mut self.regs, &other.regs);
+        join_map(&mut self.stack, &other.stack);
+    }
+}
+
+fn join_map<K: Ord + Copy>(
+    into: &mut std::collections::BTreeMap<K, Facts>,
+    from: &std::collections::BTreeMap<K, Facts>,
+) {
+    for (k, facts) in from {
+        let all = into.entry(*k).or_default();
+        all.extend(facts);
+        all.sort_unstable();
+        all.dedup();
+    }
+    into.retain(|_, all| all.len() <= MAX_FACTS);
+}
+
+/// The `BLR` instructions in `words` (one function, in address order) that
+/// call through the word at `slot` in the itab at `itab` on some path, as
+/// the doc of [`scan_indirect_itab_for_slot_arm64`] describes.
+///
+/// The code is read once in address order. Where paths meet, a register may
+/// hold what it holds on any path in; a path the scanner does not follow
+/// (a loop's back edge, a computed jump) adds nothing, so a register can
+/// hold more than it knows, never something it cannot. A call, and an
+/// instruction that may write a register or the stack in a form the
+/// decoder does not name, forget what they may change.
+fn itab_slot_calls_arm64(words: &[(u64, u32)], itab: u64, slot: i64) -> Vec<u64> {
+    use disasm::arm64::{self, Kind, SP};
+
+    // What may hold at each forward jump's target, over the jumps seen.
+    let mut incoming: std::collections::HashMap<u64, State> = std::collections::HashMap::new();
+    // None after an instruction that does not fall through.
+    let mut state = Some(State::default());
+    let mut out = Vec::new();
+    for &(pc, word) in words {
+        let mut st = match (state.take(), incoming.remove(&pc)) {
+            (Some(mut st), Some(jumped)) => {
+                st.join(&jumped);
+                st
+            }
+            (Some(st), None) | (None, Some(st)) => st,
+            (None, None) => State::default(),
+        };
+        let mut falls_through = true;
+        match arm64::decode(word, pc) {
+            Kind::Addr { dst, target } => {
+                st.regs.insert(dst, vec![Fact::Addr(target)]);
+            }
+            Kind::AddImm { dst, src, imm } => {
+                let facts: Facts = match src {
+                    SP => Vec::new(),
+                    _ => st.regs.get(&src).map_or(Vec::new(), |facts| {
+                        facts
+                            .iter()
+                            .filter_map(|f| match f {
+                                Fact::Addr(a) => Some(Fact::Addr(a.wrapping_add(imm))),
+                                Fact::Word { .. } => None,
+                            })
+                            .collect()
+                    }),
+                };
+                if dst == SP {
+                    st.stack.clear();
+                }
+                set(&mut st.regs, dst, facts);
+            }
+            Kind::MovReg { dst, src } => {
+                let facts = st.regs.get(&src).cloned().unwrap_or_default();
+                set(&mut st.regs, dst, facts);
+            }
+            Kind::MovImm { dst, .. } | Kind::MovK { dst, .. } => {
+                st.regs.remove(&dst);
+            }
+            Kind::Load { dst, base, offset } => {
+                let facts: Facts = match base {
+                    SP => st.stack.get(&offset).cloned().unwrap_or_default(),
+                    _ => st.regs.get(&base).map_or(Vec::new(), |facts| {
+                        facts
+                            .iter()
+                            .filter_map(|f| match *f {
+                                Fact::Addr(base) => Some(Fact::Word { base, offset }),
+                                Fact::Word { .. } => None,
+                            })
+                            .collect()
+                    }),
+                };
+                set(&mut st.regs, dst, facts);
+            }
+            Kind::Store {
+                base,
+                offset,
+                src,
+                width,
+                writeback,
+            } => {
+                if base == SP && !writeback {
+                    st.stack
+                        .retain(|&o, _| o + 8 <= offset || o >= offset + width as i64);
+                    if let Some(facts) = st.regs.get(&src).filter(|_| width == 8 && src != SP) {
+                        st.stack.insert(offset, facts.clone());
+                    }
+                }
+                if writeback {
+                    if base == SP {
+                        st.stack.clear();
+                    }
+                    st.regs.remove(&base);
+                }
+            }
+            Kind::StorePair {
+                base, writeback, ..
+            } => {
+                if base == SP {
+                    st.stack.clear();
+                }
+                if writeback {
+                    st.regs.remove(&base);
+                }
+            }
+            Kind::Call { target } => {
+                // BLR Xn; a BL has its target.
+                if target.is_none() {
+                    let rn = ((word >> 5) & 31) as u8;
+                    let through = Fact::Word {
+                        base: itab,
+                        offset: slot,
+                    };
+                    if st
+                        .regs
+                        .get(&rn)
+                        .is_some_and(|facts| facts.contains(&through))
+                    {
+                        out.push(pc);
+                    }
+                }
+                st = State::default();
+            }
+            Kind::Jump {
+                target: Some(t),
+                conditional,
+            } => {
+                if t > pc {
+                    match incoming.get_mut(&t) {
+                        Some(prev) => prev.join(&st),
+                        None => {
+                            incoming.insert(t, st.clone());
+                        }
+                    }
+                }
+                falls_through = conditional;
+            }
+            Kind::Jump { target: None, .. } | Kind::Ret => falls_through = false,
+            Kind::Other { writes, mem_base } => {
+                st.regs.retain(|&r, _| writes & (1 << r) == 0);
+                if writes & (1 << SP) != 0 || mem_base == Some(SP) {
+                    st.stack.clear();
+                }
+            }
+        }
+        state = falls_through.then_some(st);
+    }
+    out
+}
+
+fn set(regs: &mut std::collections::BTreeMap<u8, Facts>, reg: u8, facts: Facts) {
+    match facts.is_empty() {
+        true => regs.remove(&reg),
+        false => regs.insert(reg, facts),
+    };
 }
 
 #[cfg(test)]
@@ -497,6 +654,63 @@ mod tests {
             stdlib_interface: None,
             fun_offset: 24,
         }
+    }
+
+    fn at(base: u64, words: &[u32]) -> Vec<(u64, u32)> {
+        words
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| (base + 4 * i as u64, w))
+            .collect()
+    }
+
+    #[test]
+    fn arm64_call_through_a_named_itab_slot() {
+        // net/http.(*http2Framer).readMetaFrame, Go 1.24.13 linux/arm64:
+        // ADRP/ADD R0 to the itab at 0x35aec0, MOVD 24(R0), R1, CALL (R1).
+        let words = at(
+            0x1de0bc,
+            &[
+                0x90000be0, 0x913b0000, 0xaa0103e3, 0xf9003fe3, 0xf9001fe0, 0xf9400c01, 0xaa0303e0,
+                0xd63f0020,
+            ],
+        );
+        assert_eq!(itab_slot_calls_arm64(&words, 0x35aec0, 24), [0x1de0d8]);
+        assert!(
+            itab_slot_calls_arm64(&words, 0x35aec0, 32).is_empty(),
+            "slot 1"
+        );
+        assert!(
+            itab_slot_calls_arm64(&words, 0x35ae98, 24).is_empty(),
+            "another itab"
+        );
+    }
+
+    #[test]
+    fn arm64_load_and_call_through_an_unknown_itab_is_not_reported() {
+        // MOVD 24(R1), R1; CALL (R1) with R1 from memory: the interface call
+        // the old matcher gave to every itab's slot 0.
+        let words = at(0x1000, &[0xf9400c21, 0xd63f0020]);
+        assert!(itab_slot_calls_arm64(&words, 0x35aec0, 24).is_empty());
+    }
+
+    #[test]
+    fn arm64_paths_that_meet_keep_each_itab() {
+        // CBZ X5 to +12; ADRP X0 (page 0x11000); B +8; ADRP X0 (0x12000);
+        // LDR X1, [X0, #24]; BLR X1.
+        let words = at(
+            0x10000,
+            &[
+                0xb4000065, 0xb0000000, 0x14000002, 0xd0000000, 0xf9400c01, 0xd63f0020,
+            ],
+        );
+        assert_eq!(itab_slot_calls_arm64(&words, 0x11000, 24), [0x10014]);
+        assert_eq!(itab_slot_calls_arm64(&words, 0x12000, 24), [0x10014]);
+        assert!(itab_slot_calls_arm64(&words, 0x13000, 24).is_empty());
+
+        // A call between the ADRP and the load leaves X0 unknown.
+        let words = at(0x10000, &[0xb0000000, 0x94000010, 0xf9400c01, 0xd63f0020]);
+        assert!(itab_slot_calls_arm64(&words, 0x11000, 24).is_empty());
     }
 
     #[test]

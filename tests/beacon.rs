@@ -71,11 +71,13 @@ fn itab_thunk_marks_only_the_value_receiver_wrappers() {
 }
 
 #[test]
-fn indirect_itab_calls_go_through_the_slot_after_the_itab_header() {
-    // In the MapSlice closure Run inlines, t.Name() loads Transport's slot 0,
-    // `MOVD 24(R1), R1` then `CALL (R1)` on arm64 (go tool objdump of the
-    // same build with symbols). The scanner took slots to start at 40, so it
-    // read that load as no slot of Transport.
+fn arm64_indirect_itab_calls_name_the_itab_they_go_through() {
+    // Run's t.Name() loads the itab from the transports slice, so the code
+    // does not say which itab it is and the call is not reported. The
+    // inlined (*Request).Context in (*Request).write gives context.Context
+    // either r.ctx or context.Background(); on the second path the itab is
+    // built by ADRP and ADD, then `MOVD 48(R3), R3` and `CALL (R3)` call its
+    // Value (go tool objdump of the same build with symbols).
     let Some(path) = fixture("beacon.linux-arm64.stripped") else {
         return;
     };
@@ -87,16 +89,35 @@ fn indirect_itab_calls_go_through_the_slot_after_the_itab_header() {
         itabs.iter().all(|it| it.fun_offset == 24),
         "Go 1.24, 64-bit"
     );
-    let target = unstrip::callsites::Target::Function("main.(*httpTransport).Name".into());
-    let sites = unstrip::callsites::find(&bin, &pcln, &itabs, &target).expect("scan");
-    let from_run = sites.iter().any(|s| {
-        s.caller_name.as_deref() == Some("main.(*Beacon).Run")
-            && matches!(
-                &s.kind,
-                unstrip::callsites::CallKind::IndirectItab { method_index: 0, method_name: Some(m), .. } if m == "Name"
-            )
+    let indirect = |target: unstrip::callsites::Target| {
+        unstrip::callsites::find(&bin, &pcln, &itabs, &target)
+            .expect("scan")
+            .into_iter()
+            .filter(|s| matches!(s.kind, unstrip::callsites::CallKind::IndirectItab { .. }))
+            .collect::<Vec<_>>()
+    };
+    let name = indirect(unstrip::callsites::Target::Function(
+        "main.(*httpTransport).Name".into(),
+    ));
+    assert!(name.is_empty(), "no call names the itab: {name:#?}");
+
+    let background = itabs
+        .iter()
+        .find(|it| {
+            it.interface_name == "context.Context" && it.concrete_name == "context.backgroundCtx"
+        })
+        .expect("backgroundCtx itab");
+    assert_eq!(background.methods[3].interface_method, "Value");
+    let value = indirect(unstrip::callsites::Target::ItabMethod {
+        itab_addr: background.addr,
+        method_index: 3,
     });
-    assert!(from_run, "Run calls Name through slot 0: {sites:#?}");
+    assert!(
+        value
+            .iter()
+            .any(|s| s.caller_name.as_deref() == Some("net/http.(*Request).write")),
+        "{value:#?}"
+    );
 }
 
 #[test]

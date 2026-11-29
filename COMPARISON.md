@@ -46,7 +46,7 @@ Sourced from each tool's README and repository as of late May 2026. Verifiable b
 
 **`--fingerprint --behavioral`** over the stdlib-interface implementation-count vector. A coarse clustering signal; not garble-stable, since garble renames the interfaces.
 
-**arm64 in `--xref`.** Direct-CALL recognition on arm64 covers the BL instruction with sign-extended 26-bit offsets; indirect-itab dispatch covers the canonical `LDR Xt, [Xn, #slot]; BLR Xt` pair. amd64 paths are fully covered, and on 386 every function is decoded from its entry for direct calls. Other RE tools in this list have not extended their static call-site scanners to arm64.
+**arm64 in `--xref`.** Direct-CALL recognition on arm64 covers the BL instruction with sign-extended 26-bit offsets; indirect-itab dispatch is reported where the function builds the itab's address and calls through its slot, followed through copies, stack slots and joining paths. amd64 paths are fully covered, and on 386 every function is decoded from its entry for direct calls. Other RE tools in this list have not extended their static call-site scanners to arm64.
 
 **Multi-module support.** `ModuleData::locate_all` walks `runtime.firstmoduledata.next` to surface every chained moduledata. On disk most binaries are single-module so the returned set is one record; the chain appears at runtime when a host loads a plugin or shared library, and the walker is ready for that case.
 

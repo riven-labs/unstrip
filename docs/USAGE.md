@@ -90,7 +90,7 @@ Builds a static call graph from direct `CALL` / `BL` scans in `.text`. Direct ca
 
 ### `--xref <SYMBOL>`
 
-Lists every call site targeting the given symbol. Accepts a function name (resolved through pclntab) or a hex address (`0x...`). Output groups call sites under their containing function. amd64, arm64 and 386. Direct-CALL coverage is solid on all three; indirect-itab on arm64 catches the canonical `LDR Xt, [Xn, #slot]; BLR Xt` pair but misses other dispatch patterns Go's compiler emits, and 386 reports direct calls only.
+Lists every call site targeting the given symbol. Accepts a function name (resolved through pclntab) or a hex address (`0x...`). Output groups call sites under their containing function. amd64, arm64 and 386. Direct-CALL coverage is solid on all three; indirect-itab on arm64 reports a call through an itab slot only where the function builds that itab's address (most interface calls read the itab from memory and are not reported), and 386 reports direct calls only.
 
 ### `--xref-readers <ADDR>` / `--xref-writers <ADDR>`
 
