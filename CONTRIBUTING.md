@@ -40,6 +40,17 @@ cargo test
 
 Requirements: Rust 1.85 or newer, Go 1.18 or newer on `$PATH` for the integration fixtures.
 
+## Refreshing the standard library signatures
+
+`unstrip-stdlib/signatures.txt` is generated; do not edit it by hand. It lives in its own crate, `unstrip-stdlib`, under the Apache License 2.0 only, because it is derived from Ghidra's data; unstrip uses it through the default `stdlib-signatures` feature. To rebuild it from a newer Ghidra (its Go API snapshots in `Ghidra/Features/Base/data/typeinfo/golang/`):
+
+```
+cargo run -p stdlib-sigs -- /path/to/ghidra_12.2_PUBLIC
+GHIDRA_INSTALL_DIR=/path/to/ghidra_12.2_PUBLIC cargo test -p unstrip-stdlib
+```
+
+The generator lives in `tools/stdlib-sigs` and is not published. The test checks that the table is the generator's output for the Ghidra installation in `GHIDRA_INSTALL_DIR`; without it, it checks the table against the digest in its header. Update the release range in the READMEs and `unstrip-stdlib/NOTICE` when the Ghidra version changes. unstrip and unstrip-stdlib share a version; the release workflow publishes unstrip-stdlib first. Run `cargo test -p unstrip --no-default-features` too: unstrip must build without the table.
+
 ## Before you open a PR
 
 Run the same checks CI runs:
