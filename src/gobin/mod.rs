@@ -246,6 +246,33 @@ impl GoBinary {
         Some(&self.bytes[start..end])
     }
 
+    /// Whether the `len` bytes at `addr` are memory the loader fills with
+    /// zeros: the part of a section, or on an ELF of a PT_LOAD segment, past
+    /// its file bytes. `.bss` and `.noptrbss` have no file bytes at all.
+    pub(crate) fn zero_filled(&self, addr: u64, len: usize) -> bool {
+        let end = addr.saturating_add(len as u64);
+        let past_file = |start: u64, file_size: u64, mem_size: u64| {
+            start != 0
+                && addr >= start.saturating_add(file_size)
+                && end <= start.saturating_add(mem_size)
+        };
+        if self
+            .sections
+            .iter()
+            .any(|s| past_file(s.addr, s.file_size as u64, s.vmsize))
+        {
+            return true;
+        }
+        if self.container != Container::Elf {
+            return false;
+        }
+        segments::read(&self.bytes).is_some_and(|seg| {
+            seg.loads
+                .iter()
+                .any(|ph| past_file(ph.p_vaddr, ph.p_filesz, ph.p_memsz))
+        })
+    }
+
     /// The executable bytes at `addr`, up to `max` of them, clamped to the end of
     /// the containing text section's backing bytes. None when `addr` is not inside
     /// an executable section. Unlike [`Self::read_at_addr`], it confirms the

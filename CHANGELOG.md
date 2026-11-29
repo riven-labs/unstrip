@@ -275,6 +275,12 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   `--info` read all of them.
 - `--reflect-names --format json` printed text when the binary has no
   reflected-name table. It prints `{}`.
+- `--buildinfo` failed with "buildinfo string header at 0x... unmapped" on a
+  pre-Go 1.18 build made outside module mode (`GO111MODULE=off`, Go 1.15.15,
+  `testdata/strlits.go`). Nothing sets `runtime.modinfo` there, so its string
+  header is in `.bss`, which has no file bytes. A string header in memory the
+  loader fills with zeros reads as an empty string, and the build info has
+  the Go release alone, as `go version -m` prints it.
 
 ## [2.1.0] - 2026-11-25
 

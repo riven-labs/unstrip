@@ -208,3 +208,15 @@ fn linux_386_literals_match_the_source() {
         assert!(!report.register_abi, "386 passes arguments on the stack");
     }
 }
+
+#[test]
+fn go115_build_outside_module_mode_has_a_version_and_no_modinfo() {
+    // GO111MODULE=off leaves runtime.modinfo unset, in .bss. `go version -m`
+    // prints the version alone.
+    let Some(bin) = fixture("strlits.go115.linux-amd64.stripped") else {
+        return;
+    };
+    let info = unstrip::buildinfo::BuildInfo::parse(&bin).expect("build info reads");
+    assert_eq!(info.go_version, "go1.15.15");
+    assert!(info.path.is_none() && info.main.is_none() && info.deps.is_empty());
+}

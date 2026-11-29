@@ -159,9 +159,17 @@ fn decode_pointers(
     // modinfo blob is a few KiB; the cap only stops a corrupt length.
     const MAX_STRING: u64 = 16 << 20;
     let read_string = |addr: u64| -> Result<&[u8]> {
-        let hdr = bin.read_loaded(addr, 2 * ptrsize).ok_or_else(|| {
-            Error::BuildInfo(format!("buildinfo string header at 0x{addr:x} unmapped"))
-        })?;
+        let hdr = match bin.read_loaded(addr, 2 * ptrsize) {
+            Some(hdr) => hdr,
+            // A string variable nothing sets lives in .bss: runtime.modinfo
+            // of a build outside module mode. It reads as "".
+            None if bin.zero_filled(addr, 2 * ptrsize) => return Ok(&[]),
+            None => {
+                return Err(Error::BuildInfo(format!(
+                    "buildinfo string header at 0x{addr:x} unmapped"
+                )))
+            }
+        };
         let data = read_ptr(hdr).unwrap_or(0);
         let len = read_ptr(&hdr[ptrsize..]).unwrap_or(0);
         if len == 0 {
@@ -512,6 +520,33 @@ mod tests {
         assert!(bin.read_at_addr(0x401000, 8).is_none());
         let info = BuildInfo::parse(&bin).expect("read through the PT_LOAD");
         assert_eq!(info.go_version, "go1.17.13");
+    }
+
+    #[test]
+    fn pre_118_modinfo_in_bss_reads_as_empty() {
+        // Outside module mode nothing sets runtime.modinfo, and its string
+        // header is in .bss, which has no file bytes. Go 1.15.15 builds
+        // testdata/strlits.go so.
+        use crate::gobin::{Section, SectionKind};
+        let mut bin = pointer_format_image(8, false, "");
+        let bss = 0x9000u64;
+        bin.bytes[24..32].copy_from_slice(&(bss + 0x370).to_le_bytes());
+        bin.sections.push(Section {
+            name: ".bss".to_string(),
+            kind: SectionKind::Bss,
+            file_offset: 0,
+            file_size: 0,
+            addr: bss,
+            vmsize: 0x1000,
+        });
+        let info = BuildInfo::parse(&bin).expect("modinfo in .bss");
+        assert_eq!(info.go_version, "go1.17.13");
+        assert!(info.main.is_none() && info.deps.is_empty());
+
+        // Past the end of .bss it is still unmapped.
+        bin.bytes[24..32].copy_from_slice(&(bss + 0x1000).to_le_bytes());
+        let err = BuildInfo::parse(&bin).expect_err("no section there");
+        assert!(err.to_string().contains("unmapped"), "{err}");
     }
 
     #[test]
