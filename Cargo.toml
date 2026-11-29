@@ -1,5 +1,5 @@
 [workspace]
-members = ["."]
+members = [".", "unstrip-stdlib", "tools/stdlib-sigs"]
 
 [package]
 name = "unstrip"
@@ -20,6 +20,8 @@ exclude = [
     "mb-corpus/",
     "benches/",
     "fuzz/",
+    "tools/",
+    "unstrip-stdlib/",
     ".github/",
     ".editorconfig",
     ".gitignore",
@@ -33,7 +35,15 @@ path = "src/bin/unstrip.rs"
 name = "unstrip"
 path = "src/lib.rs"
 
+[features]
+default = ["stdlib-signatures"]
+# Signatures for Go standard library functions from the unstrip-stdlib table
+# (Apache-2.0, derived from Ghidra's Go API snapshots). Off, signatures come
+# from the binary's method tables only.
+stdlib-signatures = ["dep:unstrip-stdlib"]
+
 [dependencies]
+unstrip-stdlib = { version = "=2.1.0", path = "unstrip-stdlib", optional = true }
 goblin = { version = "0.8", default-features = false, features = ["std", "elf32", "elf64", "mach32", "mach64", "pe32", "pe64", "endian_fd"] }
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }

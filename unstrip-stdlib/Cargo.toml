@@ -1,0 +1,20 @@
+[package]
+name = "unstrip-stdlib"
+version = "2.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Go standard library function signatures per Go release, for unstrip. Derived from Ghidra's Go API snapshots."
+exclude = ["tests/"]
+authors = ["Riven Labs <mohamed@riven-labs.com>"]
+license = "Apache-2.0"
+repository = "https://github.com/riven-labs/unstrip"
+homepage = "https://github.com/riven-labs/unstrip"
+documentation = "https://docs.rs/unstrip-stdlib"
+readme = "README.md"
+keywords = ["reverse-engineering", "go", "binary-analysis", "ghidra"]
+categories = ["development-tools::debugging"]
+
+[dev-dependencies]
+# The generator of signatures.txt, for the test that the shipped table is its
+# output. Not published; cargo drops it from the package.
+stdlib-sigs = { path = "../tools/stdlib-sigs" }

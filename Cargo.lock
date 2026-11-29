@@ -304,6 +304,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "stdlib-sigs"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -362,6 +371,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "unstrip-stdlib",
+]
+
+[[package]]
+name = "unstrip-stdlib"
+version = "2.1.0"
+dependencies = [
+ "stdlib-sigs",
 ]
 
 [[package]]

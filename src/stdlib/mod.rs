@@ -9,6 +9,9 @@
 //! The list is maintained by hand. Add entries when a new stdlib interface
 //! shows up often enough in real binaries to be worth recognizing.
 
+#[cfg(feature = "stdlib-signatures")]
+pub mod signatures;
+
 use std::collections::HashMap;
 
 use crate::itabs::Itab;
