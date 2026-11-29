@@ -42,6 +42,8 @@ Sourced from each tool's README and repository as of late May 2026. Verifiable b
 
 **`--detect-garble` with exit-code contract** (0 clean, 1 garbled, 2 indeterminate, 3 error). Useful as a CI gate.
 
+**`--reflect-relabel`** puts back the names garble's reflection table keeps (mostly types, struct fields and the methods reflection reaches) in the function listing, `--types` and `--itabs`. It is not a degarbler: hashed function names of user code and libraries are not in that table and stay hashed. [relift](https://www.riven-labs.com/relift) does full degarbling.
+
 **`--fingerprint --behavioral`** over the stdlib-interface implementation-count vector. A coarse clustering signal; not garble-stable, since garble renames the interfaces.
 
 **arm64 in `--xref`.** Direct-CALL recognition on arm64 covers the BL instruction with sign-extended 26-bit offsets; indirect-itab dispatch covers the canonical `LDR Xt, [Xn, #slot]; BLR Xt` pair. amd64 paths are fully covered, and on 386 every function is decoded from its entry for direct calls. Other RE tools in this list have not extended their static call-site scanners to arm64.

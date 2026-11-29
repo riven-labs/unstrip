@@ -103,9 +103,16 @@ struct Args {
     detect_garble: bool,
 
     // ----- Mode modifiers -----
-    /// Relabel hashed names from garble's recovered reflected-name table, where
-    /// known. Applies to function, type, and itab output.
+    /// Relabel hashed names that garble's reflection table holds (see
+    /// --reflect-names): mostly types, struct fields and methods reflection
+    /// reaches. Hashed function names of user code and libraries are not in
+    /// it and stay hashed; relift (https://www.riven-labs.com/relift)
+    /// recovers those. Applies to function, type, and itab output.
     #[arg(long, help_heading = "Mode modifiers")]
+    reflect_relabel: bool,
+
+    /// The old name of --reflect-relabel, kept for one release.
+    #[arg(long, hide = true)]
     degarble: bool,
 
     /// With --types: also scan the types region for descriptors the walk missed.
@@ -413,8 +420,8 @@ Analysis modes  --info --buildinfo --types --itabs --strings --capabilities
                 --fingerprint --goroutines --xrefs --xref --xref-readers
                 --xref-writers --data-at --addr --addr-file --diff
                 --detect-garble --reflect-names
-Modifiers       --degarble --types-full --behavioral --show --from --to --depth
-                --strings-runs --strings-min --strings-max
+Modifiers       --reflect-relabel --types-full --behavioral --show --from --to
+                --depth --strings-runs --strings-min --strings-max
 Rewrite        --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
 Integration     --install-plugin <ida|ghidra|binja>
                 --dispatch-resolver ghidra
@@ -437,7 +444,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.degarble {
+        eprintln!(
+            "unstrip: --degarble is deprecated and goes in the next release; use --reflect-relabel"
+        );
+        args.reflect_relabel = true;
+    }
     // --detect-garble gives 1 to a garbled binary, so its errors need their
     // own code for a CI gate to tell the two apart.
     let error_code = if args.detect_garble {
@@ -559,7 +572,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             ("--addr-file", args.addr_file.is_some()),
             ("--diff", args.diff.is_some()),
             ("--detect-garble", args.detect_garble),
-            ("--degarble", args.degarble),
+            ("--reflect-relabel", args.reflect_relabel),
             ("--dispatch-resolver", args.dispatch_resolver.is_some()),
         ];
         if let Some((flag, _)) = modes.iter().find(|(_, set)| *set) {
@@ -1484,7 +1497,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.itabs {
         let md = ModuleData::locate(&bin)?;
         let mut all = itabs::recover_all(&bin, &md)?;
-        if args.degarble {
+        if args.reflect_relabel {
             if let Some(names) = unstrip::garble::recover_reflect_names(&bin) {
                 names.relabel_itabs(&mut all);
             }
@@ -1548,7 +1561,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             types::Mode::Focused
         };
         let mut all = types::recover_with_mode(&bin, &md, mode)?;
-        if args.degarble {
+        if args.reflect_relabel {
             if let Some(names) = unstrip::garble::recover_reflect_names(&bin) {
                 names.relabel_types(&mut all);
             }
@@ -1612,7 +1625,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut functions = pcln.functions()?;
-    if args.degarble {
+    if args.reflect_relabel {
         if let Some(names) = unstrip::garble::recover_reflect_names(&bin) {
             names.relabel_functions(&mut functions);
         }

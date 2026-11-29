@@ -186,3 +186,38 @@ fn detect_garble_exit_code_and_info_give_one_verdict() {
         assert_eq!((verdict, code), want, "{name}");
     }
 }
+
+#[test]
+fn reflect_relabel_names_types_and_degarble_is_its_deprecated_alias() {
+    let Some(path) = fixture("beacon.garbled.linux-amd64.stripped") else {
+        return;
+    };
+    let path = path.to_str().unwrap();
+    let run = |flag: &str| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
+            .args([path, "--types", flag])
+            .output()
+            .expect("run unstrip");
+        assert!(out.status.success(), "{flag}");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (types, stderr) = run("--reflect-relabel");
+    assert!(stderr.is_empty(), "{stderr}");
+    for name in ["main.Beacon", "main.httpTransport", "main.dnsTransport"] {
+        assert!(
+            types.lines().any(|l| l.ends_with(name)),
+            "{name} comes back"
+        );
+    }
+    let (old, stderr) = run("--degarble");
+    assert_eq!(old, types, "--degarble does what --reflect-relabel does");
+    assert_eq!(stderr.lines().count(), 1, "one line: {stderr}");
+    assert!(stderr.contains("--degarble is deprecated") && stderr.contains("--reflect-relabel"));
+
+    let (_, help) = unstrip(&["--help"]);
+    assert!(help.contains("--reflect-relabel") && !help.contains("--degarble"));
+    assert!(help.contains("https://www.riven-labs.com/relift"));
+}

@@ -74,7 +74,7 @@ Matches the recovered types, itabs, and functions against a curated pattern set 
 
 ### `--reflect-names`
 
-Recovers the table garble keeps so that reflection still returns original names, and prints each obfuscated -> original pair. On a binary without one it says so. Pass `--degarble` to apply the names to other output.
+Recovers the table garble keeps so that reflection still returns original names, and prints each obfuscated -> original pair. On a binary without one it says so. Pass `--reflect-relabel` to apply the names to other output.
 
 ### `--fingerprint`
 
@@ -139,7 +139,7 @@ These flags only make sense alongside one of the analysis modes above.
 
 - `--types-full`: with `--types`, also surface every type descriptor in the `[md.types, md.etypes)` region the focused walk missed. A candidate is kept only when its header holds together (alignment, kind, size and pointer data for the kind, a printable name, references inside the region).
 - `--behavioral`: with `--fingerprint`, hash only the stdlib-interface implementation-count vector. Coarser. Not garble-stable: garble renames the interfaces, so a garbled build hashes differently from its plain build.
-- `--degarble`: relabel hashed names from garble's recovered reflected-name table (see `--reflect-names`), where known. Applies to function, type, and itab output.
+- `--reflect-relabel`: relabel the hashed names garble's reflection table holds (see `--reflect-names`) in function, type, and itab output. The table has what reflection reads: mostly types, struct fields and the methods reflection reaches. Hashed function names of user code and libraries, and hashed package names, are not in it and stay hashed; [relift](https://www.riven-labs.com/relift) does full degarbling. `--degarble`, the old name, still works for this release and prints a deprecation note on stderr.
 - `--rebase <DELTA>`: with `--addr`, subtract this offset (the `actual_load_base - preferred_load_base` delta) so you can pass a runtime PC instead of a link-time VA. Hex (`0x` prefix) or decimal.
 - `--data-as <KIND>`: with `--data-at`, the interpretation. See `--data-at` above.
 - `--data-len <N>` / `--data-count <N>`: with `--data-at`, bytes vs records. Mutually exclusive. The actual read is clamped to the containing section's file-backed range.

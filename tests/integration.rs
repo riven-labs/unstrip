@@ -1159,10 +1159,10 @@ fn recovers_reflect_name_dictionary_from_garbled() {
 }
 
 #[test]
-fn degarble_relabels_struct_to_plaintext() {
+fn reflect_relabel_relabels_struct_to_plaintext() {
     // Applying the recovered dictionary to the recovered types must turn the
     // hashed Account struct back into plaintext: the type name and all three
-    // field names. This is the end-to-end payoff behind --degarble.
+    // field names. This is the end-to-end payoff behind --reflect-relabel.
     let Some(path) = fixture("gtest.garbled.stripped") else {
         return;
     };

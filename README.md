@@ -126,6 +126,8 @@ garble:        garbled (confidence 1.00)
 ...
 ```
 
+garble keeps the original names of what reflection reads in a table: mostly types, struct fields and the methods reflection reaches. `--reflect-names` prints it and `--reflect-relabel` puts those names back in the function listing, `--types` and `--itabs`. Function names of user code and libraries are not in it and stay hashed. On a garble v0.14.2 build of `testdata/beacon` (Go 1.24.13) the types `httpTransport`, `dnsTransport` and `Beacon` and their fields came back; the method `seal`, the function `deriveKey` and the package names stayed hashed. [relift](https://www.riven-labs.com/relift) does full degarbling.
+
 The verdict is the one `--detect-garble` gives, which adds exit-code semantics (0 clean, 1 garbled, 2 indeterminate, 3 error). A file with no Go metadata gets the reason instead of a bare error:
 
 ```

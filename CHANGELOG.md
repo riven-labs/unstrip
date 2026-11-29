@@ -188,6 +188,12 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   gate expects, and a script that tested for 0 to find garble tests for 1.
   `garble::GarbleAssessment::exit_code` returns the same values. `--info`
   gives the same verdict and still exits 0.
+- `--degarble` is `--reflect-relabel`. It puts back only the names garble's
+  reflection table holds, mostly types, struct fields and the methods
+  reflection reaches; hashed function names of user code and libraries stay
+  hashed. `--help`, the README, USAGE and COMPARISON say so and point at
+  relift for full degarbling. `--degarble` still works in this release,
+  hidden from `--help`, and prints a one-line deprecation note on stderr.
 - `funcsig::Prototype::receiver` is a `funcsig::Receiver`: the receiver's
   type, an itab slot's data word, or none for a function.
   `export::Export::signatures` maps PCs to `funcsig::FunctionSignature`.
