@@ -1,0 +1,41 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "unstrip"
+description = "Recover symbols, types, and method signatures from stripped Go binaries."
+readme = "python/README.md"
+requires-python = ">=3.9"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "unstrip-stdlib/NOTICE"]
+authors = [{ name = "Riven Labs", email = "mohamed@riven-labs.com" }]
+keywords = ["reverse-engineering", "go", "golang", "binary-analysis", "malware-analysis"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Security",
+    "Topic :: Software Development :: Disassemblers",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/riven-labs/unstrip"
+Repository = "https://github.com/riven-labs/unstrip"
+Changelog = "https://github.com/riven-labs/unstrip/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+manifest-path = "python/Cargo.toml"
+python-source = "python"
+module-name = "unstrip._unstrip"
+profile = "python-release"
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]

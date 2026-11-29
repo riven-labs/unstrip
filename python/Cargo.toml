@@ -1,0 +1,26 @@
+[package]
+name = "unstrip-python"
+version = "2.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Python bindings for unstrip: recover symbols, types, and method signatures from stripped Go binaries."
+authors = ["Riven Labs <mohamed@riven-labs.com>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/riven-labs/unstrip"
+homepage = "https://github.com/riven-labs/unstrip"
+readme = "README.md"
+# Ships to PyPI as the `unstrip` wheel, built by maturin, not to crates.io.
+publish = false
+
+[lib]
+name = "unstrip_python"
+crate-type = ["cdylib"]
+# The module links against the interpreter that imports it; a Rust test
+# binary has none to link against on Linux and macOS. The tests are in
+# tests/ and run under pytest.
+test = false
+doctest = false
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py39"] }
+unstrip = { version = "=2.1.0", path = ".." }

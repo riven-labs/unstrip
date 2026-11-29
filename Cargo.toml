@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "unstrip-stdlib", "tools/stdlib-sigs"]
+members = [".", "unstrip-stdlib", "tools/stdlib-sigs", "python"]
 
 [package]
 name = "unstrip"
@@ -22,6 +22,8 @@ exclude = [
     "fuzz/",
     "tools/",
     "unstrip-stdlib/",
+    "python/",
+    "pyproject.toml",
     ".github/",
     ".editorconfig",
     ".gitignore",
@@ -59,3 +61,9 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The Python wheel (python/, built by maturin with this profile) unwinds: a
+# panic raises in the interpreter instead of aborting it.
+[profile.python-release]
+inherits = "release"
+panic = "unwind"
