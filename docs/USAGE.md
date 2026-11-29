@@ -38,7 +38,7 @@ Types print in Go syntax, as `reflect.Type.String()` gives them: a field as `+00
 
 ### `--itabs`
 
-Recovers `(interface, concrete) -> method set` pairs from `runtime.itablinks`. Tags each entry `(reachable)` when an instruction names an address inside the itab or a data word points at it (in a position-independent ELF, a relative relocation), and `(unreachable)` otherwise. `itablinks` itself, which lists every itab, does not count. The code scan reads amd64, arm64 and 386; on other architectures every entry reads `(reachability unknown)`. The linker drops an itab nothing refers to, so on 14 test builds (Go 1.9 to 1.26; amd64, arm64 and 386; ELF, PE and Mach-O; PIE and garble) every itab was reachable. Useful for de-virtualizing calls in a disassembler.
+Recovers `(interface, concrete) -> method set` pairs from `runtime.itablinks`. Tags each entry `(reachable)` when an instruction names an address inside the itab or a data word points at it (in a 64-bit position-independent ELF, a relative relocation), and `(unreachable)` otherwise. `itablinks` itself, which lists every itab, does not count. The code scan reads amd64, arm64 and 386, and 386 position-independent code through the address its `__x86.get_pc_thunk` calls return; on other architectures every entry reads `(reachability unknown)`. The linker drops an itab nothing refers to, so on 14 test builds (Go 1.9 to 1.26; amd64, arm64 and 386; ELF, PE and Mach-O; PIE and garble) every itab was reachable. Useful for de-virtualizing calls in a disassembler.
 
 ### `--strings`
 

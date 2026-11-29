@@ -4,11 +4,12 @@
 //!
 //! [`find_refs`] on amd64 is a linear sweep for RIP-relative forms, and
 //! [`code_references`] decodes each amd64 function from its entry and takes
-//! every RIP-relative operand. 386 code is non-PIE and names every global by
-//! its absolute address, so each function is decoded from its entry and its
-//! absolute operands and immediates are read. arm64 builds an address from
-//! an `ADRP` page and the `ADD`, load or store right after it, which adds the
-//! low 12 bits.
+//! every RIP-relative operand. 386 code names a global by its absolute
+//! address, so each function is decoded from its entry and its absolute
+//! operands and immediates are read; [`code_references`] also follows 386
+//! position-independent code, which takes its own address from a
+//! `__x86.get_pc_thunk` call. arm64 builds an address from an `ADRP` page and
+//! the `ADD`, load or store right after it, which adds the low 12 bits.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -268,8 +269,10 @@ pub fn referenced_addresses(bin: &GoBinary) -> Result<HashSet<u64>> {
 /// Every address the code of `bin` names: each operand of an amd64
 /// instruction that is relative to RIP, the address an arm64 `ADRP` and the
 /// `ADD`, load or store after it build, and the absolute operands and
-/// address immediates of 386 code. An amd64 or 386 function is decoded
-/// from its entry. No data section is read.
+/// address immediates of 386 code, with the addresses 386
+/// position-independent code builds from what a `__x86.get_pc_thunk` call
+/// returns. An amd64 or 386 function is decoded from its entry. No data
+/// section is read.
 pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
     if !bin.little_endian || !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
         return Err(Error::Xrefs(format!(
@@ -298,7 +301,13 @@ pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
         }
         _ => {
             let pcln = Pclntab::parse(bin)?;
+            let thunks = pc_thunks_386(bin, &pcln)?;
             disasm::each_function_386(bin, &pcln, |func, code, insns| {
+                // Position-independent code gets its own address from a
+                // thunk (`CALL __x86.get_pc_thunk.ax`, which returns the
+                // address after the call in AX) and names a global as
+                // `LEAL disp(AX)` or `MOVL disp(AX), CX` from there.
+                let mut pc_in: [Option<u64>; 8] = [None; 8];
                 for &(pc, insn) in insns {
                     // Every absolute operand counts here, not only the ones
                     // `find_refs` reports: an itab added to or tested is
@@ -310,6 +319,42 @@ pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
                             out.insert(addr);
                         }
                     }
+                    if let Some(x86::Mem::Base {
+                        reg,
+                        index: None,
+                        disp,
+                    }) = insn.mem
+                    {
+                        if let Some(at) = pc_in.get(reg as usize).copied().flatten() {
+                            out.insert(at.wrapping_add(disp as u64) & 0xffff_ffff);
+                        }
+                    }
+                    let next = pc + insn.len as u64;
+                    match insn.kind {
+                        x86::Kind::Call { target: Some(t) } if thunks.contains_key(&t) => {
+                            pc_in[thunks[&t] as usize] = Some(next)
+                        }
+                        x86::Kind::Call { .. }
+                        | x86::Kind::Jump {
+                            conditional: false, ..
+                        }
+                        | x86::Kind::Ret
+                        | x86::Kind::Stop => pc_in = [None; 8],
+                        x86::Kind::MovReg { dst, src } => {
+                            pc_in[dst as usize & 7] = pc_in[src as usize & 7];
+                        }
+                        x86::Kind::Lea { dst, .. } | x86::Kind::MovImm { dst, .. } => {
+                            pc_in[dst as usize & 7] = None;
+                        }
+                        x86::Kind::Other { writes, .. } => {
+                            for (r, at) in pc_in.iter_mut().enumerate() {
+                                if writes & (1 << r) != 0 {
+                                    *at = None;
+                                }
+                            }
+                        }
+                        _ => (),
+                    }
                 }
             })?;
         }
@@ -317,11 +362,33 @@ pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
     Ok(out)
 }
 
+/// The 386 functions that return their return address in a register, as
+/// the linker's `__x86.get_pc_thunk.ax` to `.di` do: `MOVL 0(SP), reg`
+/// then `RET`. Keyed by entry, with the register.
+fn pc_thunks_386(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<std::collections::HashMap<u64, u8>> {
+    let mut thunks = std::collections::HashMap::new();
+    for func in pcln.functions()? {
+        let Some(code) = func
+            .size
+            .and_then(|size| disasm::function_code(bin, func.address, size))
+        else {
+            continue;
+        };
+        // 8b /r with mod 00, rm 100 and SIB 0x24: MOVL (SP), reg.
+        if let [0x8b, modrm, 0x24, 0xc3, ..] = *code {
+            if modrm & 0xc7 == 0x04 {
+                thunks.insert(func.address, (modrm >> 3) & 7);
+            }
+        }
+    }
+    Ok(thunks)
+}
+
 /// The addresses of the itabs in `itabs` the program refers to: an
 /// instruction that names an address inside one (amd64, arm64 and 386
 /// code, as [`code_references`] reads it), or a pointer to one in a data
 /// section, such as a package variable of interface type the linker
-/// initialized (`var ErrX error = &T{}`). In a position-independent ELF
+/// initialized (`var ErrX error = &T{}`). In a 64-bit position-independent ELF
 /// those pointers are relative relocations. The linker's list of every
 /// itab, `itablinks`, does not count. Errors as [`code_references`] does.
 pub fn referenced_itabs(bin: &GoBinary, md: &ModuleData, itabs: &[Itab]) -> Result<HashSet<u64>> {
@@ -394,7 +461,8 @@ fn data_references(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
 /// The targets of the relative relocations of a 64-bit position-independent
 /// ELF, except those that patch a word in `skip`. A pointer in the data of
 /// such a file is zero in the file and its value is the relocation's
-/// addend.
+/// addend. A 32-bit one uses `.rel`, which keeps the value in the word, so
+/// the data words have it already.
 fn relative_relocations(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
     const R_X86_64_RELATIVE: u64 = 8;
     const R_AARCH64_RELATIVE: u64 = 1027;

@@ -341,6 +341,13 @@ if [ -d beacon ]; then
     build_beacon linux   amd64 beacon.linux-amd64.unstripped
 fi
 
+# linux/386 PIE links externally, so it needs a C compiler for linux/386 in
+# CC386, for example "zig cc -target x86-linux-gnu" (checked with zig 0.13.0).
+if [ -n "${CC386:-}" ] && [ -d beacon ]; then
+    echo "building beacon.linux-386.pie.stripped (linux/386 PIE)"
+    (cd beacon && GOOS=linux GOARCH=386 CGO_ENABLED=1 CC="$CC386" "$GO" build -buildmode=pie -ldflags='-s -w' -o ../beacon.linux-386.pie.stripped .)
+fi
+
 if command -v "$GARBLE" >/dev/null 2>&1 && [ -d beacon ]; then
     echo "building beacon.garbled.linux-amd64.stripped"
     (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../beacon.garbled.linux-amd64.stripped .)

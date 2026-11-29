@@ -310,3 +310,31 @@ fn methods_have_unnamed_parameters_and_free_functions_outside_std_none() {
         false => assert!(!sprintf.contains("Sprintf("), "{sprintf}"),
     }
 }
+
+#[test]
+fn x386_pie_code_names_itabs_through_the_pc_thunk() {
+    // 386 PIE code gets its own address from `CALL __x86.get_pc_thunk.ax`
+    // and loads an itab as `LEAL disp(AX), AX`; main.main does so for the
+    // httpTransport itab it stores in transports. Before, only the itabs a
+    // data word points at were reachable (20 of 277).
+    let Some(path) = fixture("beacon.linux-386.pie.stripped") else {
+        return;
+    };
+    let bin = unstrip::GoBinary::open(&path).expect("open");
+    let md = unstrip::ModuleData::locate(&bin).expect("moduledata");
+    let itabs = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
+    let code = unstrip::dataxref::code_references(&bin).expect("code");
+    let http = itabs
+        .iter()
+        .find(|it| {
+            it.interface_name == "main.Transport" && it.concrete_name == "*main.httpTransport"
+        })
+        .expect("httpTransport itab");
+    assert!(code.contains(&http.addr), "main.main loads it");
+    let reached = unstrip::dataxref::referenced_itabs(&bin, &md, &itabs).expect("scan");
+    assert_eq!(
+        reached.len(),
+        itabs.len(),
+        "the linker kept only referenced itabs"
+    );
+}

@@ -321,8 +321,8 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 - `--itabs` marked every itab `(reachable)` whatever the code did: its data
   pass read `itablinks`, which lists every itab. An itab is reachable now
   when an instruction names an address inside it or a data word other than
-  `itablinks` points at it; in a position-independent ELF that word is read
-  from its relative relocation. amd64 code is decoded from each function's
+  `itablinks` points at it; in a 64-bit position-independent ELF that word
+  is read from its relative relocation. amd64 code is decoded from each function's
   entry, so a load into R8 to R15 (`LEAQ go:itab.*net.TCPConn,io.Reader(SB),
   R9`) or of a field (`MOVQ go:itab...+8(SB), BX`) counts; the byte sweep
   matched only REX.W forms naming the itab's first byte. The linker drops
@@ -332,6 +332,13 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   `deadlineExceededError` itab cleared, that itab is not. Library:
   `dataxref::referenced_itabs` and `dataxref::code_references`;
   `dataxref::referenced_addresses` still reads every data word.
+- `--itabs` marked 257 of the 277 itabs of a linux/386 PIE build of
+  `testdata/beacon` (Go 1.24.13) `(unreachable)`. Position-independent 386
+  code takes its own address from a `__x86.get_pc_thunk` call and names an
+  itab as `LEAL disp(AX)` from there, which the scan of absolute operands
+  did not see. `dataxref::code_references` follows the thunk's register
+  now, and all 277 are reachable. Its relocations need no reading: a 32-bit
+  ELF uses `.rel`, which keeps each pointer's value in the data word.
 - The README said a method lists bare when the linker left out its type's
   `_type` record. In the case an outside review reported, `(*Beacon).Run`
   bare beside `(*Beacon).seal` with a signature, the type and its method

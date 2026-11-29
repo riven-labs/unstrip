@@ -32,6 +32,8 @@ pub(crate) struct Insn {
     /// register on 386. There an index register may still scale into it, and
     /// the address is the start of a table.
     pub(crate) mem_target: Option<u64>,
+    /// The memory operand of a ModRM instruction, as written.
+    pub(crate) mem: Option<Mem>,
 }
 
 /// The mode the code runs in.
@@ -349,6 +351,7 @@ fn decode_in(code: &[u8], pc: u64, mode: Mode) -> Option<Insn> {
             len,
             kind,
             mem_target,
+            mem: None,
         });
     }
 
@@ -477,6 +480,7 @@ fn decode_0f(
                     conditional: true,
                 },
                 mem_target: None,
+                mem: None,
             });
         }
         _ => None,
@@ -486,6 +490,7 @@ fn decode_0f(
             len: i,
             kind,
             mem_target: None,
+            mem: None,
         });
     }
     if matches!(op, 0x04 | 0x0a | 0x0c | 0x24..=0x27 | 0x36 | 0x39 | 0x3b..=0x3f) {
@@ -544,6 +549,7 @@ fn decode_vex(code: &[u8], mut i: usize, ctx: Ctx, lead: u8) -> Option<Insn> {
             len: i,
             kind: other(0, None),
             mem_target: None,
+            mem: None,
         });
     }
     if !(1..=3).contains(&map) {
@@ -691,6 +697,7 @@ impl ModRm {
                 len,
                 kind,
                 mem_target: self.abs_target,
+                mem: self.mem,
             });
         }
         let target = self
@@ -717,6 +724,7 @@ impl ModRm {
             len,
             kind,
             mem_target: Some(target),
+            mem: self.mem,
         })
     }
 }
