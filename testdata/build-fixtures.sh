@@ -318,4 +318,34 @@ if [ -d gtest ]; then
     (cd gtest && GOOS=linux GOARCH=amd64 "$GO" build -ldflags='-s -w' -o ../gtest.plain.stripped .)
 fi
 
+# beacon/ has the shape of the program an outside review compared unstrip with
+# GoReSym on (Go 1.24, garble v0.14.2): an interface with a pointer-receiver and
+# a value-receiver implementation, methods reached only by direct calls,
+# net/http, AES-GCM and JSON. The tests were checked against Go 1.24.13 builds;
+# garble must support the toolchain on PATH.
+build_beacon() {
+    local goos=$1
+    local goarch=$2
+    local out=$3
+    shift 3
+    echo "building $out ($goos/$goarch)"
+    (cd beacon && GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 "$GO" build "$@" -o "../$out" .)
+}
+
+if [ -d beacon ]; then
+    build_beacon linux   amd64 beacon.linux-amd64.stripped -ldflags='-s -w'
+    build_beacon linux   arm64 beacon.linux-arm64.stripped -ldflags='-s -w'
+    build_beacon linux   amd64 beacon.linux-amd64.pie.stripped -buildmode=pie -ldflags='-s -w'
+    build_beacon windows amd64 beacon.windows-amd64.stripped.exe -ldflags='-s -w'
+    build_beacon darwin  arm64 beacon.darwin-arm64.stripped -ldflags='-s -w'
+    build_beacon linux   amd64 beacon.linux-amd64.unstripped
+fi
+
+if command -v "$GARBLE" >/dev/null 2>&1 && [ -d beacon ]; then
+    echo "building beacon.garbled.linux-amd64.stripped"
+    (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" build -ldflags='-s -w' -o ../beacon.garbled.linux-amd64.stripped .)
+    echo "building beacon.garbled-tiny.linux-amd64.stripped"
+    (cd beacon && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GARBLE" -literals -tiny build -ldflags='-s -w' -o ../beacon.garbled-tiny.linux-amd64.stripped .)
+fi
+
 echo "done. fixtures written to $(pwd)"
