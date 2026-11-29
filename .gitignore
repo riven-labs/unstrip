@@ -54,6 +54,9 @@ testdata/*.macho
 # docs/ NOT listed below stays denied.
 !/docs/
 !/docs/USAGE.md
+!/docs/EXPORTERS.md
+!/docs/LIBRARY.md
+!/docs/ARCHITECTURE.md
 
 # Python bindings: `maturin develop` puts the built module next to the
 # package, and pytest and the interpreter leave caches.
