@@ -30,7 +30,7 @@
 
 use serde::Serialize;
 
-use crate::disasm::{self, x86};
+use crate::disasm::{self, arm64, x86};
 use crate::error::Error;
 use crate::gobin::{Arch, GoBinary, SectionKind};
 use crate::pclntab::{Function, PcLocation, Pclntab};
@@ -66,6 +66,12 @@ pub struct GoroutineSpawn {
     /// a Go 1.18 or later binary is read only when the [`Pclntab`] passed to
     /// [`find_spawns`] has its gofunc.
     pub location: Option<PcLocation>,
+    /// For a target that is a compiler wrapper (`.gowrapN`, `.deferwrapN`),
+    /// the function the statement names: the one call the wrapper makes
+    /// outside the runtime, or the closure built at the same statement that
+    /// the wrapper runs through its context.
+    pub wrapped_addr: Option<u64>,
+    pub wrapped_name: Option<String>,
 }
 
 /// Outcome of attempting to resolve a goroutine spawn's funcval target.
@@ -87,15 +93,106 @@ pub enum Resolution {
     /// pointer is outside any mapped section, so we couldn't read the
     /// entry PC. Usually points at a relocation we didn't apply.
     FuncvalUnmapped,
+    /// The funcval is a closure built on the heap, and the code stores the
+    /// entry of a closure or wrapper of the spawning function into its first
+    /// word before the call: `LEAQ main.f.gowrap1(SB), CX; MOVQ CX, 0(AX)`.
+    /// That function's name makes it a child of a function at the call
+    /// site, and its first line is the call's line. Go 1.21 and later name
+    /// such a wrapper `.gowrapN` or `.deferwrapN`; Go 1.17 to 1.20 name it
+    /// `.funcN`.
+    Wrapper,
 }
 
 impl GoroutineSpawn {
-    /// True when the funcval entry PC was decoded successfully. Does
-    /// not require `target_name` to be present; an entry PC outside the
-    /// recovered function set still counts as resolved.
+    /// True when the target is known: the funcval's entry PC was read, or
+    /// the closure it holds was found ([`Resolution::Wrapper`]). Does not
+    /// require `target_name`; an entry PC outside the recovered function set
+    /// still counts as resolved.
     pub fn is_resolved(&self) -> bool {
-        matches!(self.resolution, Resolution::Resolved)
+        matches!(self.resolution, Resolution::Resolved | Resolution::Wrapper)
     }
+}
+
+/// What the compiler made a closure for, read from the last element of its
+/// name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum ClosureKind {
+    /// A function literal: `.funcN`, or `.N` inside another literal before
+    /// Go 1.22. Go 1.17 to 1.20 also wrap a `go` or `defer` call this way.
+    Func,
+    /// The wrapper of a `go` statement's call, Go 1.21 and later: `.gowrapN`.
+    GoWrap,
+    /// The wrapper of a `defer` statement's call, Go 1.21 and later:
+    /// `.deferwrapN`.
+    DeferWrap,
+}
+
+/// A closure or wrapper and the function that encloses it, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Closure {
+    pub addr: u64,
+    pub name: String,
+    pub kind: ClosureKind,
+    /// The enclosing function's name: the closure's name without its last
+    /// element.
+    pub parent: String,
+    /// The enclosing function's entry. None when it was inlined everywhere
+    /// and has no body of its own.
+    pub parent_addr: Option<u64>,
+}
+
+/// The enclosing function's name and the closure's kind, when `name` is the
+/// name the compiler gives a closure or a `go`/`defer` wrapper.
+pub fn closure_parent(name: &str) -> Option<(&str, ClosureKind)> {
+    let (parent, last) = name.rsplit_once('.')?;
+    let numbered = |prefix: &str| {
+        last.strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let kind = if numbered("gowrap") {
+        ClosureKind::GoWrap
+    } else if numbered("deferwrap") {
+        ClosureKind::DeferWrap
+    } else if numbered("func") {
+        ClosureKind::Func
+    } else if numbered("") && closure_parent(parent).is_some() {
+        // `main.f.func1.2`, a literal inside a literal before Go 1.22.
+        ClosureKind::Func
+    } else {
+        return None;
+    };
+    // The parent must name a function: `main.func1` is package main's
+    // function `func1`, and `example.com/x.func1` package x's.
+    let last_element = parent.rsplit('/').next().unwrap_or(parent);
+    if !last_element.contains('.') {
+        return None;
+    }
+    Some((parent, kind))
+}
+
+/// Every closure and wrapper in `functions`, each with the function it is
+/// written in, in function table order.
+pub fn closures(functions: &[Function]) -> Vec<Closure> {
+    let by_name: std::collections::HashMap<&str, u64> = functions
+        .iter()
+        .map(|f| (f.name.as_str(), f.address))
+        .collect();
+    functions
+        .iter()
+        .filter_map(|f| {
+            let (parent, kind) = closure_parent(&f.name)?;
+            Some(Closure {
+                addr: f.address,
+                name: f.name.clone(),
+                kind,
+                parent: parent.to_string(),
+                parent_addr: by_name.get(parent).copied(),
+            })
+        })
+        .collect()
 }
 
 /// The Go runtime functions we care about, in priority order.
@@ -139,9 +236,10 @@ pub fn find_spawns(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<GoroutineSp
     let spawner_set: std::collections::HashMap<u64, &'static str> =
         spawners.iter().copied().collect();
 
+    let mut out = Vec::new();
     if bin.arch == Arch::X86 {
-        let mut out = Vec::new();
         scan_386(bin, &spawner_set, &by_addr, pcln, &mut out)?;
+        resolve_wrappers(bin, pcln, &functions, &spawner_set, &mut out);
         return Ok(out);
     }
 
@@ -162,7 +260,6 @@ pub fn find_spawns(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<GoroutineSp
     let text_start_va = text.addr;
     let text_bytes = &bin.bytes[text.file_offset..text.file_offset + text.file_size];
 
-    let mut out = Vec::new();
     match bin.arch {
         Arch::X86_64 => scan_amd64(
             bin,
@@ -184,6 +281,7 @@ pub fn find_spawns(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<GoroutineSp
         )?,
         _ => unreachable!(),
     }
+    resolve_wrappers(bin, pcln, &functions, &spawner_set, &mut out);
     Ok(out)
 }
 
@@ -224,6 +322,8 @@ fn scan_amd64(
                     line,
                     resolution,
                     location,
+                    wrapped_addr: None,
+                    wrapped_name: None,
                 });
             }
         }
@@ -271,6 +371,11 @@ fn resolve_amd64_target(
         let disp = i32::from_le_bytes(text_bytes[pos + 3..pos + 7].try_into().unwrap());
         let lea_next_va = text_start_va + (pos + 7) as u64;
         let funcval_va = lea_next_va.wrapping_add(disp as i64 as u64);
+        // The address of code is not a funcval: Go 1.21 and later load a
+        // wrapper's entry here to store it into a heap closure.
+        if by_addr.contains_key(&funcval_va) {
+            continue;
+        }
 
         // funcval struct: first uintptr is the function entry PC.
         if let Some(buf) = bin.read_at_addr(funcval_va, 8) {
@@ -389,6 +494,8 @@ fn scan_386(
                             line,
                             resolution,
                             location,
+                            wrapped_addr: None,
+                            wrapped_name: None,
                         });
                     }
                     regs = [None; 8];
@@ -455,6 +562,8 @@ fn scan_arm64(
                     line,
                     resolution,
                     location,
+                    wrapped_addr: None,
+                    wrapped_name: None,
                 });
             }
         }
@@ -541,6 +650,9 @@ fn resolve_arm64_target(
         }
         let imm12 = (add >> 10) & 0xfff;
         let funcval_va = page.wrapping_add(imm12 as u64);
+        if by_addr.contains_key(&funcval_va) {
+            continue;
+        }
         saw_pattern = true;
 
         if let Some(buf) = bin.read_at_addr(funcval_va, 8) {
@@ -555,4 +667,418 @@ fn resolve_arm64_target(
         Resolution::NoLeaPattern
     };
     (None, None, reason)
+}
+
+/// Names the target of each site the funcval scan left unresolved where the
+/// code builds the funcval as a heap closure (see [`Resolution::Wrapper`]).
+///
+/// A candidate is a closure or wrapper written in a function at the call
+/// site, whose first line is the call's line, and whose entry the spawning
+/// function stores into the first word of an object. The stores between the
+/// previous `go` or `defer` call of the function and this one decide first.
+/// The compiler also moves the closure's construction out of line and jumps
+/// back to the call; then the whole function's stores decide, when the site
+/// is the only one of its kind on its line and exactly one candidate fits.
+fn resolve_wrappers(
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    functions: &[Function],
+    spawners: &std::collections::HashMap<u64, &'static str>,
+    spawns: &mut [GoroutineSpawn],
+) {
+    let by_addr: std::collections::HashMap<u64, &Function> =
+        functions.iter().map(|f| (f.address, f)).collect();
+    let mut sites_by_function: std::collections::BTreeMap<u64, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (idx, site) in spawns.iter().enumerate() {
+        if let Some(location) = &site.location {
+            sites_by_function
+                .entry(location.entry)
+                .or_default()
+                .push(idx);
+        }
+    }
+    let line_of = |f: &Function| match f.start_line {
+        Some(line) => Some(line),
+        None => pcln.pc_position(f.address).1,
+    };
+    let is_wrapper =
+        |kind: ClosureKind| matches!(kind, ClosureKind::GoWrap | ClosureKind::DeferWrap);
+    for (entry, indices) in sites_by_function {
+        if indices.iter().all(|&idx| spawns[idx].is_resolved()) {
+            continue;
+        }
+        let Some(func) = by_addr.get(&entry) else {
+            continue;
+        };
+        let stores = closure_stores(bin, func, spawners, &by_addr);
+        for &idx in &indices {
+            let site = &spawns[idx];
+            if site.is_resolved() {
+                continue;
+            }
+            let Some(line) = site.line else {
+                continue;
+            };
+            let frames: Vec<&str> = site
+                .location
+                .iter()
+                .flat_map(|l| l.frames.iter())
+                .filter_map(|f| f.function.as_deref())
+                .collect();
+            let spawns_goroutine = site.spawner == "runtime.newproc";
+            let candidates_in = |addrs: &[u64]| -> Vec<(&Function, ClosureKind)> {
+                addrs
+                    .iter()
+                    .filter_map(|addr| by_addr.get(addr).copied())
+                    .filter_map(|f| {
+                        let (parent, kind) = closure_parent(&f.name)?;
+                        let fits = match kind {
+                            ClosureKind::GoWrap => spawns_goroutine,
+                            ClosureKind::DeferWrap => !spawns_goroutine,
+                            _ => true,
+                        };
+                        let proven = fits && frames.contains(&parent) && line_of(f) == Some(line);
+                        proven.then_some((f, kind))
+                    })
+                    .collect()
+            };
+            let window = stores.by_call.get(&site.call_site);
+            let mut candidates = candidates_in(window.map_or(&[][..], Vec::as_slice));
+            // The funcval passed is the last closure built: a wrapper that
+            // runs another literal captures it, so that literal comes first.
+            let mut target = candidates
+                .iter()
+                .rev()
+                .find(|(_, kind)| is_wrapper(*kind))
+                .or_else(|| candidates.last())
+                .copied();
+            let alone_on_line = indices
+                .iter()
+                .filter(|&&other| {
+                    spawns[other].line == Some(line) && spawns[other].spawner == site.spawner
+                })
+                .count()
+                == 1;
+            if target.is_none() && alone_on_line {
+                candidates = candidates_in(&stores.all);
+                candidates.sort_by_key(|(f, _)| f.address);
+                candidates.dedup_by_key(|(f, _)| f.address);
+                let wrappers: Vec<&(&Function, ClosureKind)> = candidates
+                    .iter()
+                    .filter(|(_, kind)| is_wrapper(*kind))
+                    .collect();
+                target = match (wrappers.as_slice(), candidates.as_slice()) {
+                    ([only], _) => Some(**only),
+                    ([], [only]) => Some(*only),
+                    _ => None,
+                };
+            }
+            let Some((target, kind)) = target else {
+                continue;
+            };
+            let wrapped = match is_wrapper(kind) {
+                false => None,
+                true => match wrapper_call(bin, pcln, target, &by_addr) {
+                    WrapperCall::Direct(f) => Some(f),
+                    WrapperCall::Unknown => None,
+                    WrapperCall::Indirect => {
+                        // `go func(n int) { ... }(3)`: the wrapper calls the
+                        // literal through its context, and the literal was
+                        // built at this statement too.
+                        let literals: Vec<&Function> = candidates
+                            .iter()
+                            .filter(|(f, kind)| {
+                                *kind == ClosureKind::Func && f.address != target.address
+                            })
+                            .map(|(f, _)| *f)
+                            .collect();
+                        match literals.as_slice() {
+                            [only] => Some(*only),
+                            _ => None,
+                        }
+                    }
+                },
+            };
+            let site = &mut spawns[idx];
+            site.target_addr = Some(target.address);
+            site.target_name = Some(target.name.clone());
+            site.resolution = Resolution::Wrapper;
+            site.wrapped_addr = wrapped.map(|f| f.address);
+            site.wrapped_name = wrapped.map(|f| f.name.clone());
+        }
+    }
+}
+
+/// The function entries `func` stores into the first word of an object.
+struct ClosureStores {
+    /// Per call to a spawner, the stores since the previous one, in code
+    /// order.
+    by_call: std::collections::HashMap<u64, Vec<u64>>,
+    /// Every store in the function.
+    all: Vec<u64>,
+}
+
+fn closure_stores(
+    bin: &GoBinary,
+    func: &Function,
+    spawners: &std::collections::HashMap<u64, &'static str>,
+    by_addr: &std::collections::HashMap<u64, &Function>,
+) -> ClosureStores {
+    let mut res = std::collections::HashMap::new();
+    let mut window: Vec<u64> = Vec::new();
+    let stored = |addr: Option<u64>, window: &mut Vec<u64>| {
+        if let Some(addr) = addr.filter(|a| by_addr.contains_key(a)) {
+            window.push(addr);
+        }
+    };
+    match decode_function(bin, func) {
+        Decoded::X86(insns) => {
+            let mut regs: [Option<u64>; 16] = [None; 16];
+            for (pc, insn) in insns {
+                match insn.kind {
+                    x86::Kind::Lea { dst, target } => regs[dst as usize % 16] = Some(target),
+                    x86::Kind::MovImm { dst, value } => {
+                        // A 386 `MOVL $fn, r` is an address; on amd64 Go
+                        // loads addresses with LEA.
+                        let addr = (bin.arch == Arch::X86).then_some(value);
+                        regs[dst as usize % 16] = addr;
+                    }
+                    x86::Kind::MovReg { dst, src } => {
+                        regs[dst as usize % 16] = regs[src as usize % 16]
+                    }
+                    x86::Kind::Store {
+                        mem:
+                            x86::Mem::Base {
+                                reg,
+                                index: None,
+                                disp: 0,
+                            },
+                        src: x86::Src::Reg(src),
+                        ..
+                    } if reg != x86::RSP => stored(regs[src as usize % 16], &mut window),
+                    x86::Kind::Store { .. } => (),
+                    x86::Kind::Call { target } => {
+                        if target.is_some_and(|t| spawners.contains_key(&t)) {
+                            res.insert(pc, std::mem::take(&mut window));
+                        }
+                        regs = [None; 16];
+                    }
+                    x86::Kind::Jump { .. } | x86::Kind::Ret | x86::Kind::Stop => regs = [None; 16],
+                    x86::Kind::Other { writes, .. } => {
+                        for (r, reg) in regs.iter_mut().enumerate() {
+                            if writes & (1 << r) != 0 {
+                                *reg = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Decoded::Arm64(insns) => {
+            let mut regs: [Option<u64>; 32] = [None; 32];
+            for (pc, kind) in insns {
+                match kind {
+                    arm64::Kind::Addr { dst, target } => regs[dst as usize % 32] = Some(target),
+                    arm64::Kind::AddImm { dst, src, imm } => {
+                        regs[dst as usize % 32] =
+                            regs[src as usize % 32].map(|v| v.wrapping_add(imm))
+                    }
+                    arm64::Kind::MovReg { dst, src } => {
+                        regs[dst as usize % 32] = regs[src as usize % 32]
+                    }
+                    arm64::Kind::MovImm { dst, .. }
+                    | arm64::Kind::MovK { dst, .. }
+                    | arm64::Kind::Load { dst, .. } => regs[dst as usize % 32] = None,
+                    arm64::Kind::Store {
+                        base,
+                        offset: 0,
+                        src,
+                        width: 8,
+                        writeback: false,
+                    } if base != arm64::SP && src != arm64::SP => {
+                        stored(regs[src as usize % 32], &mut window)
+                    }
+                    arm64::Kind::Store { .. } | arm64::Kind::StorePair { .. } => (),
+                    arm64::Kind::Call { target } => {
+                        if target.is_some_and(|t| spawners.contains_key(&t)) {
+                            res.insert(pc, std::mem::take(&mut window));
+                        }
+                        regs = [None; 32];
+                    }
+                    arm64::Kind::Jump { .. } | arm64::Kind::Ret => regs = [None; 32],
+                    arm64::Kind::Other { writes, .. } => {
+                        for (r, reg) in regs.iter_mut().enumerate() {
+                            if writes & (1 << r) != 0 {
+                                *reg = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Decoded::None => (),
+    }
+    let mut all: Vec<u64> = res.values().flatten().copied().collect();
+    all.extend(window);
+    ClosureStores { by_call: res, all }
+}
+
+/// What the wrapper `func` calls: one function outside the runtime and no
+/// function value, or one function value and no function outside the
+/// runtime. Every call must sit in the wrapper itself, by its inline tree:
+/// when the statement's callee was inlined into the wrapper, the calls left
+/// are the callee's own, and none of them is the statement's.
+fn wrapper_call<'f>(
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    func: &Function,
+    by_addr: &std::collections::HashMap<u64, &'f Function>,
+) -> WrapperCall<'f> {
+    let calls: Vec<(u64, Option<u64>)> = match decode_function(bin, func) {
+        Decoded::X86(insns) => insns
+            .iter()
+            .filter_map(|(pc, insn)| match insn.kind {
+                x86::Kind::Call { target } => Some((*pc, target)),
+                _ => None,
+            })
+            .collect(),
+        Decoded::Arm64(insns) => insns
+            .iter()
+            .filter_map(|(pc, kind)| match kind {
+                arm64::Kind::Call { target } => Some((*pc, *target)),
+                _ => None,
+            })
+            .collect(),
+        Decoded::None => return WrapperCall::Unknown,
+    };
+    let mut targets = Vec::new();
+    let mut indirect = 0usize;
+    for (pc, target) in calls {
+        let Some(location) = pcln.pc_location(pc) else {
+            return WrapperCall::Unknown;
+        };
+        if location.inlining != crate::pclntab::Inlining::Complete || location.frames.len() != 1 {
+            return WrapperCall::Unknown;
+        }
+        match target {
+            Some(target) => targets.push(target),
+            None => indirect += 1,
+        }
+    }
+    let mut callees: Vec<&Function> = targets
+        .iter()
+        .filter_map(|t| by_addr.get(t).copied())
+        .filter(|f| !f.name.starts_with("runtime."))
+        .collect();
+    callees.dedup_by_key(|f| f.address);
+    match (callees.as_slice(), indirect) {
+        ([only], 0) => WrapperCall::Direct(only),
+        ([], 1) => WrapperCall::Indirect,
+        _ => WrapperCall::Unknown,
+    }
+}
+
+/// What a `go` or `defer` wrapper calls.
+enum WrapperCall<'f> {
+    /// One function outside the runtime, by a direct call.
+    Direct(&'f Function),
+    /// One function value, through its context: a literal the statement
+    /// built.
+    Indirect,
+    Unknown,
+}
+
+enum Decoded {
+    X86(Vec<(u64, x86::Insn)>),
+    Arm64(Vec<(u64, arm64::Kind)>),
+    None,
+}
+
+/// `func`'s instructions from its entry, up to the first one the decoder
+/// cannot size.
+fn decode_function(bin: &GoBinary, func: &Function) -> Decoded {
+    let Some(code) = func
+        .size
+        .and_then(|size| disasm::function_code(bin, func.address, size))
+    else {
+        return Decoded::None;
+    };
+    match bin.arch {
+        Arch::X86_64 | Arch::X86 => {
+            let decode = match bin.arch {
+                Arch::X86 => x86::decode32,
+                _ => x86::decode,
+            };
+            let mut insns = Vec::new();
+            let mut off = 0usize;
+            while off < code.len() {
+                let pc = func.address + off as u64;
+                let Some(insn) = decode(&code[off..], pc) else {
+                    break;
+                };
+                insns.push((pc, insn));
+                off += insn.len;
+            }
+            Decoded::X86(insns)
+        }
+        Arch::Aarch64 => {
+            let insns = code
+                .chunks_exact(4)
+                .enumerate()
+                .map(|(i, word)| {
+                    let pc = func.address + 4 * i as u64;
+                    let insn = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+                    (pc, arm64::decode(insn, pc))
+                })
+                .collect();
+            Decoded::Arm64(insns)
+        }
+        _ => Decoded::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closure_names_give_their_parent_and_kind() {
+        let cases = [
+            (
+                "main.spawn.gowrap1",
+                Some(("main.spawn", ClosureKind::GoWrap)),
+            ),
+            (
+                "main.cleanup.deferwrap12",
+                Some(("main.cleanup", ClosureKind::DeferWrap)),
+            ),
+            (
+                "main.(*T).Run.func2",
+                Some(("main.(*T).Run", ClosureKind::Func)),
+            ),
+            ("main.f.func1.2", Some(("main.f.func1", ClosureKind::Func))),
+            (
+                "main.F[go.shape.int].func1",
+                Some(("main.F[go.shape.int]", ClosureKind::Func)),
+            ),
+            (
+                "example.com/x.f.func1",
+                Some(("example.com/x.f", ClosureKind::Func)),
+            ),
+        ];
+        for (name, want) in cases {
+            assert_eq!(closure_parent(name), want, "{name}");
+        }
+        for name in [
+            "main.func1",
+            "example.com/x.func1",
+            "main.gowrap",
+            "main.f.funcx",
+            "main.f.1",
+            "runtime.main",
+        ] {
+            assert_eq!(closure_parent(name), None, "{name} is not a closure");
+        }
+    }
 }

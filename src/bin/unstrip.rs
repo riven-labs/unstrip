@@ -1474,11 +1474,16 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 write_goroutines(&mut out, &filtered)?;
                 if matches!(args.goroutines_show, GoroutinesShow::All) {
                     let mut resolved = 0usize;
+                    let mut wrapped = 0usize;
                     let mut no_lea = 0usize;
                     let mut unmapped = 0usize;
                     for s in &filtered {
                         match s.resolution {
                             unstrip::goroutines::Resolution::Resolved => resolved += 1,
+                            unstrip::goroutines::Resolution::Wrapper => {
+                                resolved += 1;
+                                wrapped += 1;
+                            }
                             unstrip::goroutines::Resolution::NoLeaPattern => no_lea += 1,
                             unstrip::goroutines::Resolution::FuncvalUnmapped => unmapped += 1,
                             _ => {}
@@ -1488,8 +1493,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if resolved + unresolved > 0 {
                         writeln!(
                             out,
-                            "{} resolved, {} unresolved ({} no-lea, {} unmapped)",
-                            resolved, unresolved, no_lea, unmapped
+                            "{resolved} resolved ({wrapped} through a closure or wrapper), {unresolved} unresolved ({no_lea} no-lea, {unmapped} unmapped)"
                         )?;
                     }
                 }
@@ -2197,7 +2201,10 @@ fn write_goroutines<W: Write>(
         .min(30);
     for s in all {
         let target = match (&s.target_name, s.target_addr) {
-            (Some(n), Some(addr)) => format!("{n} (0x{addr:x})"),
+            (Some(n), Some(addr)) => match (&s.wrapped_name, s.wrapped_addr) {
+                (Some(w), Some(waddr)) => format!("{n} (0x{addr:x}) calls {w} (0x{waddr:x})"),
+                _ => format!("{n} (0x{addr:x})"),
+            },
             (None, Some(addr)) => format!("(unnamed @ 0x{addr:x})"),
             (None, None) => {
                 let reason = match s.resolution {

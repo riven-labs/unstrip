@@ -287,24 +287,38 @@ A SHA-256 over the user-package surface: functions, types, itabs and dependencie
 
 ### `--goroutines`
 
-Every `runtime.newproc` and `runtime.deferproc` call site, with the function the goroutine or deferred call runs when unstrip can tell. Under each site, one line per frame at the call: the function holding it, and the functions it was inlined through when the call sits in inlined code.
+Every `runtime.newproc` and `runtime.deferproc` call site, with the function the goroutine or deferred call runs when unstrip can tell. Under each site, one line per frame at the call: the function holding it, and the functions it was inlined through when the call sits in inlined code. Here on a Go 1.26 linux/amd64 build of `testdata/spawns.go`, which has a `go` or `defer` statement of each shape the compiler lowers differently:
 
 ```
-$ unstrip featureset --goroutines
-0x0000000000425678  runtime.newproc         -> runtime.runFinalizers (0x425760) runtime/mfinal.go:172
-    (physical) runtime.createfing  runtime/mfinal.go:172
-0x0000000000426781  runtime.newproc         -> (unresolved: no-lea-pattern) runtime/mgc.go:214
-    (physical) runtime.gcenable  runtime/mgc.go:214
+$ unstrip spawns.linux-amd64.stripped --goroutines
 ...
-0x00000000004a50b7  runtime.newproc         -> (unresolved: no-lea-pattern) ./featureset.go:80
-    (physical) main.run  ./featureset.go:80
-...
-3 resolved, 9 unresolved (9 no-lea, 0 unmapped)
+0x00000000004a0c5a  runtime.deferproc       -> main.cleanup.deferwrap1 (0x4a0cc0) calls main.release (0x4a0b20) ./spawns.go:39
+    (physical) main.cleanup  ./spawns.go:39
+0x00000000004a0dae  runtime.newproc         -> main.spawn.gowrap1 (0x4a11a0) calls main.produce (0x4a0980) ./spawns.go:47
+    (physical) main.spawn  ./spawns.go:47
+0x00000000004a0e00  runtime.newproc         -> main.spawn.gowrap2 (0x4a1160) calls main.(*worker).run (0x4a0820) ./spawns.go:48
+    (physical) main.spawn  ./spawns.go:48
+0x00000000004a0e8a  runtime.newproc         -> main.spawn.gowrap3 (0x4a0fe0) calls main.spawn.func1 (0x4a1020) ./spawns.go:49
+    (physical) main.spawn  ./spawns.go:49
+0x00000000004a0ed8  runtime.newproc         -> main.spawn.func2 (0x4a0f20) ./spawns.go:53
+    (physical) main.spawn  ./spawns.go:53
+0x00000000004a0ee4  runtime.newproc         -> main.tick (0x4a0ac0) ./spawns.go:57
+    (physical) main.spawn  ./spawns.go:57
+12 resolved (8 through a closure or wrapper), 5 unresolved (5 no-lea, 0 unmapped)
 ```
 
-Resolution is partial: the target resolves when the call's funcval is a static one loaded right before the call. A funcval built in a heap object several instructions earlier is not followed, which is how current Go compiles most `go` statements; 3 of the 12 sites resolve in `featureset` on both amd64 and arm64. An unresolved site still gives the call's file and line. On 386 the funcval is the spawner's last stack argument, and a `LEAL` of a static funcval stored to that slot in the same block resolves. On linux and windows 386 builds of a small `net/http` server with Go 1.15, 1.20 and 1.26, every call site and every resolved target matched `go tool objdump`; 22 of 49 sites resolve on Go 1.15, which still passes static funcvals, and 4 of 66 on Go 1.26.
+A target is found two ways.
 
-`--goroutines-show resolved` or `unresolved` filters by resolution. `--format json` gives the frames as each site's `location`. amd64, arm64 and 386.
+- A static funcval loaded right before the call is read directly (`go tick()` above, line 57).
+- Most `go` and `defer` statements build their funcval as a closure on the heap: the code stores the entry of a wrapper or function literal into the closure's first word, then passes the closure. From Go 1.21 the compiler names that wrapper `.gowrapN` or `.deferwrapN`; Go 1.17 to 1.20 name it `.funcN`, like any literal. Such a site resolves (`wrapper` in JSON) only when the binary proves it: the spawning function stores the entry of a closure or wrapper whose name makes it a child of a function at the call site (the physical function or one it inlined), and that closure's first line is the call's line. The stores since the previous `go` or `defer` call decide; when the compiler moved the closure's construction out of line, the whole function's stores decide, but only if the site is the only one of its kind on its line and exactly one candidate fits.
+
+For a `.gowrapN` or `.deferwrapN` target, `calls` names the function the statement runs: the one function outside the runtime the wrapper calls directly, or, when the wrapper calls through a function value and the statement built one literal, that literal (`go func(n int) {...}(3)`, line 49). Nothing is named when the statement's callee was inlined into the wrapper, since the calls left are the callee's own, or when the inline tree is not read. A `.funcN` target names nothing further: the name does not tell a Go 1.20 wrapper from a literal.
+
+An unresolved site still gives the call's file and line. On 386 the funcval is the spawner's last stack argument, and a `LEAL` of a static funcval stored to that slot in the same block resolves.
+
+Checked against `go tool objdump` of the unstripped twins: on Go 1.26 builds of `testdata/spawns.go` for linux amd64, arm64 and 386 and windows amd64 every statement of the program resolves to the wrapper or literal objdump shows stored into its closure, and on its Go 1.20 build to the `.funcN` wrapper. On a Go 1.24 linux/amd64 build of `testdata/beacon` 39 of 70 sites resolve, from 4, and each of the 13 `calls` names was the call its `go` or `defer` statement makes in the Go source; `featureset` goes from 3 of 12 to 7. On linux and windows 386 builds of a small `net/http` server with Go 1.15, 1.20 and 1.26, every call site and every static funcval target matched `go tool objdump`.
+
+`--goroutines-show resolved` or `unresolved` filters by resolution. `--format json` gives each site's `resolution` (`resolved`, `wrapper`, `no-lea-pattern`, `funcval-unmapped`), `target_addr`, `target_name`, `wrapped_addr`, `wrapped_name`, and the frames as `location`. amd64, arm64 and 386.
 
 ### `--xrefs`
 
