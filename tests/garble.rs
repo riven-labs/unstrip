@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
-use unstrip::garble::recover_reflect_names;
+use unstrip::garble::{assess, recover_reflect_names, Verdict};
 use unstrip::gobin::GoBinary;
+use unstrip::pclntab::Pclntab;
 
 fn testdata() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata")
@@ -36,6 +37,13 @@ fn all_fixtures() -> Vec<(String, GoBinary)> {
             Some((n, bin))
         })
         .collect()
+}
+
+fn verdict(bin: &GoBinary) -> unstrip::garble::GarbleAssessment {
+    let pcln = Pclntab::parse(bin).expect("pclntab");
+    let functions = pcln.functions().expect("functions");
+    let version = unstrip::output::go_version(bin);
+    assess(&functions, version.as_deref(), pcln.magic_is_official())
 }
 
 #[test]
@@ -87,4 +95,42 @@ fn clean_fixtures_have_no_name_table_and_garbled_ones_keep_theirs() {
         );
     }
     eprintln!("{garbled} garbled fixtures seen");
+}
+
+#[test]
+fn every_garbled_fixture_is_garbled_and_every_clean_one_is_not() {
+    for (name, bin) in all_fixtures() {
+        let Ok(pcln) = Pclntab::parse(&bin) else {
+            continue;
+        };
+        if pcln.functions().is_err() {
+            continue;
+        }
+        let a = verdict(&bin);
+        if name.contains("garbled") {
+            assert_eq!(a.verdict, Verdict::Garbled, "{name}: {:#?}", a.signals);
+        } else {
+            assert_ne!(a.verdict, Verdict::Garbled, "{name}: {:#?}", a.signals);
+        }
+    }
+}
+
+#[test]
+fn an_unknown_magic_on_a_clean_build_is_indeterminate() {
+    // One flipped byte of the pclntab magic, on a build whose build info
+    // names its release and whose names read.
+    let path = testdata().join("hello.linux-amd64.stripped");
+    let Ok(mut bytes) = std::fs::read(&path) else {
+        eprintln!("skipping: fixture hello.linux-amd64.stripped not built");
+        return;
+    };
+    let off = GoBinary::parse(bytes.clone())
+        .expect("parses")
+        .pclntab_offset;
+    bytes[off] = 0xf7;
+    let bin = GoBinary::parse(bytes).expect("still parses");
+    assert!(!Pclntab::parse(&bin).unwrap().magic_is_official());
+    let a = verdict(&bin);
+    assert_eq!(a.verdict, Verdict::Indeterminate, "{:#?}", a.signals);
+    assert_eq!(a.exit_code(), 2);
 }

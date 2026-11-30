@@ -198,12 +198,14 @@ fn looks_like_garbled_identifier(name: &str) -> bool {
 // why we landed where we did.
 //
 // Verdict precedence (intentional, not weighted-vote):
-//   1. Structural evidence dominates. A rewritten pclntab magic byte is
-//      a thing garble does and nothing else does; if we see it we are
-//      garbled, even when the name-shape statistic disagrees.
-//   2. Below that, a two-of-three majority across {magic, buildVersion,
-//      hashed-names structural ratio, name-shape verdict} fires garbled.
-//   3. Below that, indeterminate.
+//   1. A pclntab magic no Go release has used, with at least one other
+//      signal, is garbled at confidence 1.0. The magic alone is
+//      indeterminate: a corrupted byte or a new Go release trips it too.
+//   2. Without the magic, all three of {buildVersion, hashed-names
+//      structural ratio, name-shape verdict} fire garbled at 0.75. Two of
+//      them are indeterminate, since each trips on some clean binaries.
+//   3. Below that, clean, or indeterminate when too few signals could be
+//      evaluated.
 //
 // Indeterminate exists because zero-sample, runtime-only inputs and
 // otherwise-clean binaries should not be force-classified.
@@ -233,8 +235,8 @@ pub struct GarbleAssessment {
     /// for CI gating.
     pub verdict: Verdict,
     /// Combined confidence in `[0.0, 1.0]`. 1.0 when the magic signal
-    /// fires (structural evidence is conclusive); lower when we relied
-    /// on a majority vote of weaker signals.
+    /// fires with another one; lower when the verdict rests on the
+    /// weaker signals alone.
     pub confidence: f32,
     /// Every signal we evaluated, in stable order. Lets CI gate on a
     /// specific signal id rather than the fused verdict.
@@ -343,19 +345,27 @@ pub fn assess(
         },
     });
 
-    // Magic-byte signal is conclusive on its own: nothing else in the
-    // Go ecosystem rewrites that constant. When it fires we are
-    // garbled with confidence 1.0, regardless of what the name-shape
-    // heuristic thinks.
+    // The magic is the strongest signal, but not conclusive alone: one
+    // corrupted byte, or a Go release that changes the magic as 1.16, 1.18
+    // and 1.20 did, trips it on a clean binary. garble also overwrites the
+    // build version and hashes the names, so with one of those it is
+    // garbled; with neither (a real release in the build info, names that
+    // read) the answer is indeterminate.
+    let others =
+        signals.iter().filter(|s| s.fired).count() - usize::from(structural.magic_rewritten);
     if structural.magic_rewritten {
+        let (verdict, confidence) = match others {
+            0 => (Verdict::Indeterminate, 0.0),
+            _ => (Verdict::Garbled, 1.0),
+        };
         return GarbleAssessment {
-            verdict: Verdict::Garbled,
-            confidence: 1.0,
+            verdict,
+            confidence,
             signals,
         };
     }
 
-    let fired = signals.iter().filter(|s| s.fired).count();
+    let fired = others;
     let evaluable = signals
         .iter()
         .filter(|s| {
@@ -366,18 +376,16 @@ pub fn assess(
         })
         .count();
 
-    if fired >= 2 {
-        let confidence = match fired {
-            2 => 0.75,
-            3 => 0.9,
-            _ => 0.95,
-        };
+    // Without the magic, the build version and the two name signals are
+    // weak: a Go 1.8 build or a program with short names trips one or two
+    // of them. All three make it garbled, two make it indeterminate.
+    if fired >= 3 {
         GarbleAssessment {
             verdict: Verdict::Garbled,
-            confidence,
+            confidence: 0.75,
             signals,
         }
-    } else if evaluable < 2 {
+    } else if fired == 2 || evaluable < 2 {
         GarbleAssessment {
             verdict: Verdict::Indeterminate,
             confidence: 0.0,
@@ -746,21 +754,71 @@ mod tests {
     // The point of `assess` is that `--detect-garble` and the warning
     // in `--info` / `--buildinfo` never disagree on the same input.
     // These tests pin the precedence the implementation depends on:
-    // rewritten magic is conclusive on its own; otherwise majority of
-    // evaluable signals fires the verdict; otherwise indeterminate.
+    // the magic needs one other signal; without it, all three others.
 
     #[test]
-    fn assess_magic_alone_is_conclusive() {
-        // Pclntab magic rewrite is a thing garble does and nothing else
-        // does. On its own it should fire Garbled at confidence 1.0
-        // even when the name-shape heuristic would have voted clean.
+    fn assess_magic_alone_is_indeterminate() {
+        // An unknown pclntab magic on a binary whose build info names a real
+        // release and whose names read: one corrupted byte, or a Go release
+        // with a new magic. Not garbled, not clean either.
         let funcs = synthetic_normal(60);
-        let a = assess(&funcs, Some("go1.22.2"), /* magic_is_official */ false);
+        let a = assess(&funcs, Some("go1.26.8"), /* magic_is_official */ false);
+        assert_eq!(a.verdict, Verdict::Indeterminate, "{a:?}");
+        assert_eq!(a.exit_code(), 2);
+        let magic = a.signals.iter().find(|s| s.id == "pclntab.magic").unwrap();
+        assert!(magic.fired, "magic signal must have fired");
+    }
+
+    #[test]
+    fn assess_magic_with_an_overwritten_version_is_garbled() {
+        let funcs = synthetic_normal(60);
+        let a = assess(&funcs, None, false);
         assert_eq!(a.verdict, Verdict::Garbled);
         assert_eq!(a.confidence, 1.0);
         assert_eq!(a.exit_code(), 1);
-        let magic = a.signals.iter().find(|s| s.id == "pclntab.magic").unwrap();
-        assert!(magic.fired, "magic signal must have fired");
+    }
+
+    #[test]
+    fn two_weak_signals_are_indeterminate_not_garbled() {
+        // No version and hashed-looking dotted names: two of the three weak
+        // signals, with an official magic.
+        let funcs: Vec<Function> = (0..60).map(|i| func(&format!("Hx7m{i}.Run"))).collect();
+        let a = assess(&funcs, None, true);
+        let fired: Vec<&str> = a.signals.iter().filter(|s| s.fired).map(|s| s.id).collect();
+        assert_eq!(fired, ["runtime.build_version", "names.hashed_ratio"]);
+        assert_eq!(a.verdict, Verdict::Indeterminate, "{a:?}");
+    }
+
+    #[test]
+    fn initial_releases_are_real_versions() {
+        for version in [
+            "go1.8",
+            "go1.9",
+            "go1.22",
+            "go1.22.3",
+            "go1.21.0 X:nocoverageredesign",
+        ] {
+            let report = crate::output::detect_garble(&[], Some(version), true);
+            assert!(!report.version_overwritten, "{version} is a real release");
+        }
+        for version in ["unknown", "go1.", "devel +abc"] {
+            let report = crate::output::detect_garble(&[], Some(version), true);
+            assert!(report.version_overwritten, "{version} is not a release");
+        }
+    }
+
+    #[test]
+    fn short_standard_names_do_not_look_hashed() {
+        let names = [
+            "main.main",
+            "fmt.Println",
+            "os.Exit",
+            "main.run",
+            "sort.Sort",
+        ];
+        let funcs: Vec<Function> = names.iter().cycle().take(40).map(|n| func(n)).collect();
+        let report = crate::output::detect_garble(&funcs, Some("go1.22.12"), true);
+        assert_eq!(report.hashed_names, Some((0, 40)));
     }
 
     #[test]
@@ -775,7 +833,7 @@ mod tests {
     fn assess_majority_of_evaluable_signals_fires() {
         // No magic rewrite, but version is overwritten AND the
         // name-shape heuristic fires AND most user names look hashed.
-        // That's 3 of 4 signals, well over the 2-of-evaluable bar.
+        // All three weak signals fire, which is enough without the magic.
         let funcs = synthetic_garbled(80);
         let a = assess(&funcs, None, true);
         assert_eq!(a.verdict, Verdict::Garbled);

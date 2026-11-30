@@ -391,22 +391,15 @@ impl GarbleReport {
                 .unwrap_or(false)
     }
 
-    /// Verdict: any two of the three signals tripped is enough to call it.
-    /// Magic rewrite alone is the strongest single signal and counts double.
+    /// Verdict: the magic rewrite with one of the other two signals. The
+    /// magic alone is a corrupted byte or a Go release with a new magic as
+    /// often as it is garble, and the other two each trip on some clean
+    /// binaries. [`crate::garble::assess`] adds the name-shape signal.
     pub fn verdict(&self) -> bool {
-        let mut hits = 0;
-        if self.magic_rewritten {
-            hits += 2;
-        }
-        if self.version_overwritten {
-            hits += 1;
-        }
-        if let Some((h, t)) = self.hashed_names {
-            if t > 0 && (h * 5) > (t * 2) {
-                hits += 1;
-            }
-        }
-        hits >= 2
+        let names_hashed = self
+            .hashed_names
+            .is_some_and(|(h, t)| t > 0 && (h * 5) > (t * 2));
+        self.magic_rewritten && (self.version_overwritten || names_hashed)
     }
 }
 
@@ -417,9 +410,11 @@ pub fn detect_garble(
     go_version: Option<&str>,
     magic_is_official: bool,
 ) -> GarbleReport {
+    // A whole release string: `go1.8` and `go1.22` name initial releases as
+    // much as `go1.22.3` names a patch release.
     let version_looks_real = go_version
-        .map(|v| v.starts_with("go1.") && v.len() >= 6 && v.contains('.'))
-        .unwrap_or(false);
+        .and_then(|v| v.split_whitespace().next())
+        .is_some_and(|v| release_len(v.as_bytes()) == Some(v.len()));
 
     // Look at non-runtime function names. Garble leaves runtime.* alone but
     // hashes user-package names.
@@ -450,8 +445,11 @@ pub fn detect_garble(
     }
 }
 
-/// A function name looks garbled if it has no package dot (suggesting the
-/// package got renamed too), is short (< 8 chars), and is all alphanumeric.
+/// A function name looks garbled if its last part is a short identifier
+/// (< 8 chars) and its package is a single segment that reads as one of
+/// garble's hashes: base64 characters with an uppercase letter, a digit or
+/// an underscore in them. Go package names are lowercase words (`main`,
+/// `fmt`, `strconv`), so `main.main` and `fmt.Println` do not count.
 fn looks_garbled(name: &str) -> bool {
     let last_dot = name.rfind('.').map(|i| &name[i + 1..]).unwrap_or(name);
     let pkg_part = name.rfind('.').map(|i| &name[..i]).unwrap_or("");
@@ -466,7 +464,20 @@ fn looks_garbled(name: &str) -> bool {
     }
     // A real package path is usually "pkg.SubPkg" or "github.com/owner/repo.Func".
     // Garble produces single-segment hash packages with no slashes and short names.
-    !pkg_part.contains('/') && pkg_part.len() < 16 && last_dot.len() < 8
+    // A name with no package dot is its own hash.
+    let hashed = if pkg_part.is_empty() {
+        last_dot
+    } else {
+        pkg_part
+    };
+    let hash_shaped = !hashed.is_empty()
+        && hashed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && hashed
+            .bytes()
+            .any(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    hash_shaped && pkg_part.len() < 16 && last_dot.len() < 8
 }
 
 /// The Go release that built `bin`, such as `go1.22.3`.
