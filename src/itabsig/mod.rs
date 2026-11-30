@@ -247,6 +247,7 @@ mod tests {
                 .map(|m| ItabMethod {
                     interface_method: (*m).into(),
                     concrete_fn: 0,
+                    pruned: false,
                 })
                 .collect(),
             stdlib_interface: None,
@@ -294,6 +295,7 @@ mod tests {
         it.methods.push(ItabMethod {
             interface_method: "x7sdklj".into(),
             concrete_fn: 0,
+            pruned: false,
         });
         assert!(identify(&[it]).is_empty());
     }

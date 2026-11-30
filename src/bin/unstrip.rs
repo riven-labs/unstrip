@@ -2367,7 +2367,16 @@ fn write_itabs<W: Write>(
             cw = cw,
         )?;
         for m in &it.methods {
-            writeln!(w, "    .{}() -> 0x{:x}", m.interface_method, m.concrete_fn,)?;
+            let pruned = if m.pruned {
+                "  (pruned: runtime.unreachableMethod)"
+            } else {
+                ""
+            };
+            writeln!(
+                w,
+                "    .{}() -> 0x{:x}{pruned}",
+                m.interface_method, m.concrete_fn
+            )?;
         }
     }
     Ok(())

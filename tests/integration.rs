@@ -2933,3 +2933,37 @@ fn a_release_past_the_table_keeps_only_the_go1_api() {
         );
     }
 }
+
+/// The linker points an itab slot whose method nothing can reach through the
+/// interface at `runtime.unreachableMethod`; those slots are marked pruned.
+#[test]
+fn itab_slots_the_linker_pruned_are_marked() {
+    let Some(path) = fixture("featureset.go126.stripped") else {
+        return;
+    };
+    let bin = GoBinary::open(&path).expect("open");
+    let pcln = Pclntab::parse(&bin).expect("pclntab");
+    let unreachable = pcln
+        .functions()
+        .expect("functions")
+        .into_iter()
+        .find(|f| f.name == "runtime.unreachableMethod")
+        .expect("runtime.unreachableMethod is linked")
+        .address;
+    let md = ModuleData::locate(&bin).expect("moduledata");
+    let all = itabs::recover_all(&bin, &md).expect("itabs");
+    let slots: Vec<&itabs::ItabMethod> = all.iter().flat_map(|it| &it.methods).collect();
+    assert!(slots.iter().any(|m| m.pruned), "some slot is pruned");
+    assert!(
+        slots.iter().any(|m| !m.pruned),
+        "some slot is a real method"
+    );
+    for m in slots {
+        assert_eq!(
+            m.pruned,
+            m.concrete_fn == unreachable,
+            "{}",
+            m.interface_method
+        );
+    }
+}

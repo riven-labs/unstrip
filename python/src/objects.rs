@@ -244,8 +244,13 @@ impl_repr!(Itab {
 pub(crate) struct ItabMethod {
     name: String,
     entry: u64,
+    pruned: bool,
 }
-impl_repr!(ItabMethod { name, entry });
+impl_repr!(ItabMethod {
+    name,
+    entry,
+    pruned
+});
 
 impl Itab {
     pub(crate) fn new(itab: unstrip::Itab) -> Self {
@@ -259,6 +264,7 @@ impl Itab {
                 .map(|m| ItabMethod {
                     name: m.interface_method,
                     entry: m.concrete_fn,
+                    pruned: m.pruned,
                 })
                 .collect(),
             incomplete: itab.incomplete,

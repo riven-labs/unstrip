@@ -188,6 +188,7 @@ class Itab:
 class ItabMethod:
     name: str
     entry: int
+    pruned: bool
 
 @final
 class Module:

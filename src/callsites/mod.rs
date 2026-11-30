@@ -649,6 +649,7 @@ mod tests {
                 .map(|(n, f)| ItabMethod {
                     interface_method: n,
                     concrete_fn: f,
+                    pruned: false,
                 })
                 .collect(),
             stdlib_interface: None,

@@ -239,6 +239,32 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   programs that tripped one weak signal, none trips now. Every garble
   build in the tests (garble v0.14 to v0.18) and three garbled real
   programs stay `garbled`.
+- A binary built with a Go release past the standard library table's last
+  minor release (go1.27 against go1.26.0) gets table signatures only for
+  the API the Go 1 compatibility promise keeps unchanged: exported
+  functions and exported methods of exported types, outside `internal`,
+  `vendor`, `syscall` and `unsafe`. stderr says so once. Before, every
+  table function got its go1.26.0 declaration, and DWARF of a Go 1.27.1
+  build contradicted at least 15 of them (`fmt.(*pp).fmtString` gained
+  parameters, `runtime.decoderune` takes `k uint`). On that build 33
+  functions keep a table signature, from 1,390. `stdlib::signatures::context`
+  returns a `Context` (`release`, `platform`, `go_version`,
+  `newer_than_table`), and `by_pc` takes it.
+- Garble verdicts change. An unknown pclntab magic is no longer conclusive
+  alone: one corrupted byte, or a Go release with a new magic, sets it too.
+  With an overwritten build version or hashed names it is `garbled` at 1.00
+  as before; alone, it is `indeterminate` (exit code 2). Without the magic,
+  the build version and the two name signals are weak: all three make
+  `garbled` at 0.75, two make `indeterminate` (2.1 said `garbled` at 0.75).
+  A release written without a patch number (`go1.8`) counts as a real
+  release, and a short name counts as hashed only when its package name
+  reads as a hash, so `main.main` and `fmt.Println` do not.
+  `output::GarbleReport::verdict` asks for the magic and one other signal.
+  A Go 1.26 build with one byte of its magic changed went from `garbled
+  (confidence 1.00)` to `indeterminate`. On three real Go 1.8 and 1.22
+  programs that tripped one weak signal, none trips now. Every garble
+  build in the tests (garble v0.14 to v0.18) and three garbled real
+  programs stay `garbled`.
 - Breaking for scripts: `--detect-garble` exits 0 for a clean binary and 1
   for a garbled one, the reverse of 2.1. 2 (indeterminate) and 3 (the file
   does not read as a Go binary) stay. A clean binary is a success, as a CI
@@ -345,6 +371,50 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- Every function address was wrong on a Go 1.26 or later binary whose
+  external linker (cgo) put C code in front of the Go code: the pclntab
+  header leaves its text start zero there, and the table was read from the
+  start of the text section instead of `runtime.text`. On a Go 1.26.2
+  windows/amd64 cgo build all 10,273 functions came out 0x540 bytes low,
+  and everything that uses addresses inherited it: the listing, `--addr`,
+  `--xrefs`, literal uses, `--symbols-as` and the scripts. The table is
+  read from `moduledata.text`, as the runtime does, when the moduledata
+  agrees with it (its first entry measured from there is
+  `moduledata.minpc`); `GoBinary::text_addr` holds that address. A test
+  checks the entry of `runtime.goexit` against the instructions its
+  assembly declares on every fixture, and another builds the external
+  linker's layout (text section starting before `runtime.text`, zero text
+  start) from ELF, PE and Mach-O fixtures, since no C toolchain is needed
+  for that. On 25 other real Go programs the addresses are unchanged.
+- `--strings` and `--strings --strings-runs` printed nothing on Windows
+  builds of Go 1.10 and older, which have no `.rdata`: the linker writes the
+  read-only data into `.text` after the code, and the scanners skipped it.
+  That part of `.text` is read now. Go 1.7 to 1.10 builds of a test program
+  give the same literals as its Go 1.11 build, from none, and a real Go 1.8
+  program gives 3,522, from none. Go 1.2 to 1.6 code rarely pairs a pointer
+  with a length the way the scanner reads, so there few of a program's own
+  literals are found; the runs are printed. stderr says so when no literal
+  is proven, and when no printable run is found. The runs leave out the
+  pclntab, also where it sits inside `.rdata`.
+- garble v0.18 reflected-name tables with fewer than 8 pairs were not found:
+  a fixed floor kept chance runs of string headers out, and garble v0.18 no
+  longer pads the table with hashed reflect internals. A table is
+  recognized by its structure now, whatever its size: the slice header of
+  garble's injected `[]string` with `len == cap`, keys strictly ascending,
+  each key a name garble's hash makes (6 to 12 characters, exported exactly
+  when its original is), on a binary whose pclntab magic garble rewrote.
+  A garble v0.18.0 build of a program with one reflected struct gives its
+  4 pairs, from none; garble v0.16 tables read as before, and no clean
+  fixture gives a table. Big-endian binaries are read too.
+- Mach-O literals reached through a static header in `__DATA_CONST,__rodata`
+  were missed: the section was classified as other and not scanned. It is
+  read-only data now. darwin builds of a test program give 19 of its 19
+  literals, from 14.
+- itab slots the linker pruned printed as methods of the concrete type. A
+  slot that holds `runtime.unreachableMethod` is marked `(pruned:
+  runtime.unreachableMethod)` in `--itabs`, and `itabs::ItabMethod::pruned`
+  (`pruned` in JSON and in the Python package) is true. 52 of the 90 slots
+  of a Go 1.26 linux/amd64 build are.
 - Every function address was wrong on a Go 1.26 or later binary whose
   external linker (cgo) put C code in front of the Go code: the pclntab
   header leaves its text start zero there, and the table was read from the

@@ -196,6 +196,7 @@ mod tests {
             methods: vec![ItabMethod {
                 interface_method: "Write".into(),
                 concrete_fn: 0x4b9020,
+                pruned: false,
             }],
             hash: 0,
             incomplete: false,

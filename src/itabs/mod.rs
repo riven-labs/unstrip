@@ -42,6 +42,11 @@ pub struct Itab {
 pub struct ItabMethod {
     pub interface_method: String,
     pub concrete_fn: u64,
+    /// True when the slot holds `runtime.unreachableMethod`: the linker
+    /// found no call that could reach the method through an interface and
+    /// dropped it (Go 1.16 and later). `concrete_fn` is then that runtime
+    /// function, which throws, not a method of the concrete type.
+    pub pruned: bool,
 }
 
 /// Read a `ps`-byte pointer at `off` in the binary's endianness.
@@ -81,9 +86,17 @@ pub fn recover_all(bin: &GoBinary, md: &ModuleData) -> Result<Vec<Itab>> {
     // ([`ModuleData::itab_addrs`]).
     let addrs = md.itab_addrs(bin)?;
     let fun_off = md.itab_fun_offset(bin);
+    let unreachable_method = crate::pclntab::Pclntab::parse(bin)
+        .and_then(|p| p.functions())
+        .ok()
+        .and_then(|fs| {
+            fs.into_iter()
+                .find(|f| f.name == "runtime.unreachableMethod")
+        })
+        .map(|f| f.address);
     let mut out = Vec::with_capacity(addrs.len());
     for itab_addr in addrs {
-        match parse_itab(bin, md, itab_addr, fun_off) {
+        match parse_itab(bin, md, itab_addr, fun_off, unreachable_method) {
             Ok(it) => out.push(it),
             Err(_) => continue,
         }
@@ -91,7 +104,13 @@ pub fn recover_all(bin: &GoBinary, md: &ModuleData) -> Result<Vec<Itab>> {
     Ok(out)
 }
 
-fn parse_itab(bin: &GoBinary, md: &ModuleData, addr: u64, fun_off: u64) -> Result<Itab> {
+fn parse_itab(
+    bin: &GoBinary,
+    md: &ModuleData,
+    addr: u64,
+    fun_off: u64,
+    unreachable_method: Option<u64>,
+) -> Result<Itab> {
     let ps = bin.pointer_size();
     let le = bin.little_endian;
     // itab header: inter *interfacetype, _type *_type, hash uint32, then (up
@@ -160,6 +179,7 @@ fn parse_itab(bin: &GoBinary, md: &ModuleData, addr: u64, fun_off: u64) -> Resul
         populated_methods.push(ItabMethod {
             interface_method: name.clone(),
             concrete_fn,
+            pruned: concrete_fn != 0 && Some(concrete_fn) == unreachable_method,
         });
     }
 
