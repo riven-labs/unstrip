@@ -149,7 +149,7 @@ Inside unstrip, `funcsig::with_sources` merges the reflection and table signatur
 | `--reflect-names` | `garble::recover_reflect_names` |
 | `--diff` | `diff::compute`, `diff::pair` |
 | `--format goresym` | `goresym::document` |
-| `--capabilities` | `capabilities::compute` |
+| `--caps`, `--capabilities` | `capabilities::compute` |
 | `--fingerprint` | `fingerprint::portable` (`--behavioral`: `fingerprint::compute_behavioral`) |
 | `--own` | `origin::OriginIndex` (`of_symbol`, `of_package`, `of_type`), `origin::package_of`, `origin::is_std_package` |
 | `--goroutines` | `goroutines::find_spawns`; `goroutines::closures` and `goroutines::closure_parent` give each closure and `go`/`defer` wrapper with the function it is written in |

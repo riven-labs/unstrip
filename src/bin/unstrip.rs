@@ -51,7 +51,7 @@ struct Args {
     strings: bool,
 
     /// Match recovered surface against a curated pattern set ("what is this binary?").
-    #[arg(long, help_heading = "Analysis modes")]
+    #[arg(long, visible_alias = "caps", help_heading = "Analysis modes")]
     capabilities: bool,
 
     /// Recover garble's obfuscated-to-original reflected-name dictionary.
@@ -430,7 +430,7 @@ Examples
   unstrip <bin> --symbols-as elf -o named.bin
   unstrip <new> --diff <old> --port-symbols ghidra > port.py
 
-Analysis modes  --info --buildinfo --types --itabs --strings --capabilities
+Analysis modes  --info --buildinfo --types --itabs --strings --caps
                 --fingerprint --goroutines --xrefs --xref --xref-readers
                 --xref-writers --data-at --addr --addr-file --diff
                 --detect-garble --reflect-names

@@ -9,6 +9,7 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- `--caps` is a shorter name for `--capabilities`, which still works.
 - docs/BENCHMARK.md: unstrip against GoReSym v3.4.1 on the same binaries,
   with how to reproduce it and a guide to moving a GoReSym pipeline to
   `--format goresym` with the field mapping. Timed again on this tree over

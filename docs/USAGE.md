@@ -241,12 +241,12 @@ amd64, arm64 and 386; on other architectures nothing is reported, stderr says so
 
 Checked against the literals the compiler emitted (`go build -a -gcflags=all=-S`). On amd64 and arm64 builds of Go 1.15, 1.20 and 1.26 (ELF, plus spot checks on PE, Mach-O, PIE and garble), every reported literal was one of them and every function attribution checked was right; 88 to 98% of the (function, literal) uses were found, and 45% under garble `-literals`. On linux and windows 386 builds of `testdata/strlits.go` and a small `net/http` server with Go 1.15, 1.20 and 1.26, every reported literal and static header was one the compiler emitted, every function attribution was right, and 92 to 97% of the uses were found.
 
-### `--capabilities`
+### `--caps` (`--capabilities`)
 
 Matches the recovered types, itabs and function names against a fixed rule set (39 rules: HTTP, gRPC, DNS, TLS, X.509, RSA, ECDSA, AES, AWS, GCP, Azure and Kubernetes clients, Docker and containerd, SQL and other databases, JSON, protobuf and YAML, file and process operations, raw sockets, shell execution, Sliver) and reports what the binary links. The text output shows up to three pieces of evidence per match; `--format json` up to five.
 
 ```
-$ unstrip beacon.linux-amd64.stripped --capabilities
+$ unstrip beacon.linux-amd64.stripped --caps
 [crypto]
   TLS client/server [crypto.tls]
       []struct { key string; elem func(string, *tls.Conn) http.RoundTripper }

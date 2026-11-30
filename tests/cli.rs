@@ -170,6 +170,7 @@ fn every_json_document_carries_the_schema_version() {
         vec!["--strings"],
         vec!["--strings", "--strings-runs"],
         vec!["--capabilities"],
+        vec!["--caps"],
         vec!["--reflect-names"],
         vec!["--fingerprint"],
         vec!["--fingerprint", "--behavioral"],
