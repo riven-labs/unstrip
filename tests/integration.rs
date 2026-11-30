@@ -2790,12 +2790,7 @@ fn goresym_document_lists_every_function_with_its_end() {
             "{name}: main.main is a user function"
         );
         assert!(!value["Files"].as_array().unwrap().is_empty(), "{name}");
-        match bin.little_endian {
-            true => assert!(!value["Types"].as_array().unwrap().is_empty(), "{name}"),
-            // The type reader is little-endian only; GoReSym leaves a part it
-            // could not read null.
-            false => assert!(value["Types"].is_null(), "{name}"),
-        }
+        assert!(!value["Types"].as_array().unwrap().is_empty(), "{name}");
         assert_eq!(value["TabMeta"]["PointerSize"], bin.ptr_size as u64);
     }
 }

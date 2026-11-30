@@ -31,7 +31,7 @@ use crate::gobin::GoBinary;
 use crate::moduledata::ModuleData;
 use crate::Result;
 
-use super::{le_word, read_name, type_header_size, KindName};
+use super::{i32_at, read_name, type_header_size, u16_at, u32_at, word, KindName};
 
 pub(super) const UNCOMMON_TYPE_SIZE: usize = 16;
 const METHOD_SIZE: usize = 16;
@@ -83,7 +83,7 @@ pub(crate) fn read_pkg_path(bin: &GoBinary, md: &ModuleData, uncommon: u64) -> R
     let header = bin.read_at_addr(uncommon, 4).ok_or_else(|| {
         Error::TypeRecovery(format!("uncommon header at 0x{uncommon:x} unmapped"))
     })?;
-    let off = i32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+    let off = i32_at(bin, header, 0);
     if off == 0 {
         return Ok(String::new());
     }
@@ -111,8 +111,8 @@ pub(crate) fn read_methods(
                 "uncommon header at 0x{uncommon:x} unmapped (type {owner})"
             ))
         })?;
-    let mcount = u16::from_le_bytes([header[4], header[5]]);
-    let moff = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
+    let mcount = u16_at(bin, header, 4);
+    let moff = u32_at(bin, header, 8);
     if mcount == 0 {
         return Ok(Vec::new());
     }
@@ -135,9 +135,7 @@ pub(crate) fn read_methods(
 
     let mut methods = Vec::with_capacity(mcount as usize);
     for (i, entry) in buf.chunks_exact(METHOD_SIZE).enumerate() {
-        let off = |at: usize| {
-            i32::from_le_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
-        };
+        let off = |at: usize| i32_at(bin, entry, at);
         let reject = |what: &str| {
             Error::TypeRecovery(format!(
                 "method {i} of type {owner} has {what}; not a method table"
@@ -283,19 +281,19 @@ pub(crate) fn map_extension_size(bin: &GoBinary, md: &ModuleData, type_addr: u64
     }
     let ext = bin.read_at_addr(type_addr + type_header_size(ps) as u64, 4 * ps + 8)?;
     let in_types = |a: u64| md.types <= a && a < md.etypes;
-    let group = le_word(ext, 2 * ps, ps);
+    let group = word(bin, ext, 2 * ps);
     if !in_types(group) {
         return None;
     }
-    let group_size = le_word(bin.read_at_addr(group, ps)?, 0, ps);
+    let group_size = word(bin, bin.read_at_addr(group, ps)?, 0);
     let in_text = |a: u64| md.text <= a && a < md.etext;
     // `hmap` points into the types region. `Hasher` is a func value: a
     // pointer to a funcval whose first word is the code, wherever the linker
     // put the funcval (Go 1.27 puts it outside the types region).
-    let word3 = le_word(ext, 3 * ps, ps);
-    let funcval_code = bin.read_at_addr(word3, ps).map(|w| le_word(w, 0, ps));
+    let word3 = word(bin, ext, 3 * ps);
+    let funcval_code = bin.read_at_addr(word3, ps).map(|w| word(bin, w, 0));
     let word3_is_pointer = in_types(word3) || in_text(word3) || funcval_code.is_some_and(in_text);
-    let size = map_extension_size_from(ext, group_size, ps, word3_is_pointer)?;
+    let size = map_extension_size_from(ext, group_size, ps, word3_is_pointer, bin.little_endian)?;
     if size == swiss_map_extension_size(ps) && md.typedesclen != 0 {
         return Some(go127_map_extension_size(ps));
     }
@@ -318,16 +316,33 @@ fn map_extension_size_from(
     group_size: u64,
     ps: usize,
     word3_is_pointer: bool,
+    little_endian: bool,
 ) -> Option<usize> {
     if group_size == 0 || ext.len() < 4 * ps + 8 {
         return None;
     }
-    let u16_at = |off: usize| u16::from_le_bytes([ext[off], ext[off + 1]]) as u64;
+    let u16_at = |off: usize| {
+        let b = [ext[off], ext[off + 1]];
+        if little_endian {
+            u16::from_le_bytes(b) as u64
+        } else {
+            u16::from_be_bytes(b) as u64
+        }
+    };
     if !word3_is_pointer {
         let go111 = u16_at(3 * ps + 2) == group_size || u16_at(3 * ps + 4) == group_size;
         return go111.then(|| go111_map_extension_size(ps));
     }
-    let swiss = le_word(ext, 4 * ps, ps) == group_size;
+    let word4 = &ext[4 * ps..5 * ps];
+    let word4 = (0..ps).fold(0u64, |v, k| {
+        let byte = if little_endian {
+            word4[k]
+        } else {
+            word4[ps - 1 - k]
+        };
+        v | (byte as u64) << (8 * k)
+    });
+    let swiss = word4 == group_size;
     let hmap = u16_at(4 * ps + 2) == group_size || u16_at(4 * ps + 4) == group_size;
     match (swiss, hmap) {
         (true, false) => Some(swiss_map_extension_size(ps)),
@@ -427,7 +442,7 @@ mod tests {
         // Swiss (Go 1.24+): GroupSize uintptr at +32 repeats the group size.
         let swiss = map_ext(0x4000, 200u64.to_le_bytes());
         assert_eq!(
-            map_extension_size_from(&swiss, 200, 8, true),
+            map_extension_size_from(&swiss, 200, 8, true, true),
             Some(swiss_map_extension_size(8))
         );
         // Go 1.14 to 1.23: KeySize 16, ValueSize 8, BucketSize 208, Flags 0.
@@ -437,50 +452,53 @@ mod tests {
         tail[2..4].copy_from_slice(&208u16.to_le_bytes());
         let go114 = map_ext(0x4000, tail);
         assert_eq!(
-            map_extension_size_from(&go114, 208, 8, true),
+            map_extension_size_from(&go114, 208, 8, true, true),
             Some(hmap_extension_size(8))
         );
         // Go 1.7 to 1.10: keysize, indirectkey, valuesize, indirectvalue,
         // then BucketSize at +36.
         let go17 = map_ext(0x5000, [16, 0, 8, 0, 208, 0, 1, 0]);
         assert_eq!(
-            map_extension_size_from(&go17, 208, 8, true),
+            map_extension_size_from(&go17, 208, 8, true, true),
             Some(hmap_extension_size(8))
         );
         // Go 1.12 and 1.13: word 3 holds keysize, elemsize, BucketSize, flags.
         let mut go112 = map_ext(0, [0; 8]);
         go112[24..32].copy_from_slice(&[16, 8, 208, 0, 0, 0, 0, 0]);
         assert_eq!(
-            map_extension_size_from(&go112, 208, 8, false),
+            map_extension_size_from(&go112, 208, 8, false, true),
             Some(go111_map_extension_size(8))
         );
         // Go 1.11: keysize, indirectkey, valuesize, indirectvalue, BucketSize.
         let mut go111 = map_ext(0, [0; 8]);
         go111[24..32].copy_from_slice(&[16, 0, 8, 0, 208, 0, 1, 0]);
         assert_eq!(
-            map_extension_size_from(&go111, 208, 8, false),
+            map_extension_size_from(&go111, 208, 8, false, true),
             Some(go111_map_extension_size(8))
         );
         // Nothing matches: refuse rather than guess.
-        assert_eq!(map_extension_size_from(&swiss, 208, 8, true), None);
-        assert_eq!(map_extension_size_from(&go114, 200, 8, true), None);
-        assert_eq!(map_extension_size_from(&go114, 208, 8, false), None);
-        assert_eq!(map_extension_size_from(&swiss, 0, 8, true), None);
-        assert_eq!(map_extension_size_from(&swiss[..32], 200, 8, true), None);
+        assert_eq!(map_extension_size_from(&swiss, 208, 8, true, true), None);
+        assert_eq!(map_extension_size_from(&go114, 200, 8, true, true), None);
+        assert_eq!(map_extension_size_from(&go114, 208, 8, false, true), None);
+        assert_eq!(map_extension_size_from(&swiss, 0, 8, true, true), None);
+        assert_eq!(
+            map_extension_size_from(&swiss[..32], 200, 8, true, true),
+            None
+        );
         // 32-bit: the same tail a word in (GroupSize at +16, BucketSize at +18).
         let mut swiss32: Vec<u8> = [0x1000u32, 0x2000, 0x3000, 0x4000, 200, 0]
             .iter()
             .flat_map(|w| w.to_le_bytes())
             .collect();
         assert_eq!(
-            map_extension_size_from(&swiss32, 200, 4, true),
+            map_extension_size_from(&swiss32, 200, 4, true, true),
             Some(swiss_map_extension_size(4))
         );
         swiss32[16..20].copy_from_slice(&[8, 4, 96, 0]);
         assert_eq!(
-            map_extension_size_from(&swiss32, 96, 4, true),
+            map_extension_size_from(&swiss32, 96, 4, true, true),
             Some(hmap_extension_size(4))
         );
-        assert_eq!(map_extension_size_from(&swiss32, 200, 4, true), None);
+        assert_eq!(map_extension_size_from(&swiss32, 200, 4, true, true), None);
     }
 }

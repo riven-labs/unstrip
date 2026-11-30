@@ -233,13 +233,44 @@ pub(crate) fn type_header_size(ps: usize) -> usize {
     4 * ps + 16
 }
 
-/// A little-endian word of `ps` bytes (4 or 8) at `off`.
-fn le_word(buf: &[u8], off: usize, ps: usize) -> u64 {
-    if ps == 8 {
-        u64::from_le_bytes(buf[off..off + 8].try_into().unwrap())
-    } else {
-        u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as u64
+/// A word of the binary's pointer size (4 or 8 bytes) at `off`, in its byte
+/// order. The caller has bounds-checked `buf`.
+pub(super) fn word(bin: &GoBinary, buf: &[u8], off: usize) -> u64 {
+    let mut v = 0u64;
+    for k in 0..bin.pointer_size() {
+        let byte = if bin.little_endian {
+            buf[off + k]
+        } else {
+            buf[off + bin.pointer_size() - 1 - k]
+        };
+        v |= (byte as u64) << (8 * k);
     }
+    v
+}
+
+/// A `u16` at `off` in the binary's byte order.
+pub(super) fn u16_at(bin: &GoBinary, buf: &[u8], off: usize) -> u16 {
+    let b = [buf[off], buf[off + 1]];
+    if bin.little_endian {
+        u16::from_le_bytes(b)
+    } else {
+        u16::from_be_bytes(b)
+    }
+}
+
+/// A `u32` at `off` in the binary's byte order.
+pub(super) fn u32_at(bin: &GoBinary, buf: &[u8], off: usize) -> u32 {
+    let b = [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]];
+    if bin.little_endian {
+        u32::from_le_bytes(b)
+    } else {
+        u32::from_be_bytes(b)
+    }
+}
+
+/// An `i32` (a name or type offset) at `off` in the binary's byte order.
+pub(super) fn i32_at(bin: &GoBinary, buf: &[u8], off: usize) -> i32 {
+    u32_at(bin, buf, off) as i32
 }
 
 /// Recover types using the `Mode::Focused` strategy: typelinks-driven walk
@@ -288,7 +319,7 @@ fn offset_embed_era(bin: &GoBinary, md: &ModuleData) -> Option<bool> {
     let magic = bin
         .read_at_addr(md.pc_header_addr, 4)
         .and_then(|b| <[u8; 4]>::try_from(b).ok())
-        .map(u32::from_le_bytes)?;
+        .map(|b| u32_at(bin, &b, 0))?;
     match magic {
         crate::pclntab::MAGIC_1_16 => return Some(true),
         crate::pclntab::MAGIC_1_20 => return Some(false),
@@ -485,19 +516,9 @@ fn is_plausible_descriptor(bin: &GoBinary, md: &ModuleData, t: &Type) -> bool {
 /// address; bounded by the [types, etypes) region.
 fn recover_focused(bin: &GoBinary, md: &ModuleData, roots: &[u64]) -> Result<Vec<Type>> {
     let ps = bin.pointer_size();
-    if !matches!(ps, 4 | 8) || !bin.little_endian {
-        // The kind-specific readers below (struct fields, map buckets, func
-        // params) read little-endian words of the binary's pointer size.
-        // Function names, moduledata, and itab/interface recovery already
-        // handle big-endian; the type graph does not yet, so refuse rather than
-        // return field offsets and names read in the wrong byte order.
-        let order = if bin.little_endian {
-            "little-endian"
-        } else {
-            "big-endian"
-        };
+    if !matches!(ps, 4 | 8) {
         return Err(Error::TypeRecovery(format!(
-            "type-graph recovery needs a little-endian 32- or 64-bit binary (got pointer size {ps}, {order})"
+            "type-graph recovery needs a 32- or 64-bit binary (got pointer size {ps})"
         )));
     }
 
@@ -585,16 +606,16 @@ pub(crate) fn parse_type(bin: &GoBinary, md: &ModuleData, addr: u64) -> Result<T
         .read_at_addr(addr, type_header_size(ps))
         .ok_or_else(|| Error::TypeRecovery(format!("type header at 0x{addr:x} unmapped")))?;
 
-    let size = le_word(buf, 0, ps);
-    let ptr_bytes = le_word(buf, ps, ps);
+    let size = word(bin, buf, 0);
+    let ptr_bytes = word(bin, buf, ps);
     let h = 2 * ps;
-    let hash = u32::from_le_bytes(buf[h..h + 4].try_into().unwrap());
+    let hash = u32_at(bin, buf, h);
     let tflag = buf[h + 4];
     let align = buf[h + 5];
     let field_align = buf[h + 6];
     let kind_byte = buf[h + 7];
     let s = 4 * ps + 8;
-    let str_off = i32::from_le_bytes(buf[s..s + 4].try_into().unwrap());
+    let str_off = i32_at(bin, buf, s);
 
     let kind = KindName::from_byte(kind_byte);
 
@@ -767,8 +788,8 @@ fn decode_func(bin: &GoBinary, extra_addr: u64, tflag: u8) -> Result<KindData> {
     let buf = bin
         .read_at_addr(extra_addr, 4)
         .ok_or_else(|| Error::TypeRecovery("func extra unmapped".into()))?;
-    let in_count = u16::from_le_bytes(buf[0..2].try_into().unwrap());
-    let raw_out = u16::from_le_bytes(buf[2..4].try_into().unwrap());
+    let in_count = u16_at(bin, buf, 0);
+    let raw_out = u16_at(bin, buf, 2);
     let variadic = raw_out & (1 << 15) != 0;
     let out_count = raw_out & 0x7fff;
 
@@ -821,11 +842,11 @@ fn decode_func(bin: &GoBinary, extra_addr: u64, tflag: u8) -> Result<KindData> {
 
     let mut in_types = Vec::with_capacity(in_count as usize);
     for i in 0..in_count as usize {
-        in_types.push(le_word(params_bytes, i * ps, ps));
+        in_types.push(word(bin, params_bytes, i * ps));
     }
     let mut out_types = Vec::with_capacity(out_count as usize);
     for i in 0..out_count as usize {
-        out_types.push(le_word(params_bytes, (in_count as usize + i) * ps, ps));
+        out_types.push(word(bin, params_bytes, (in_count as usize + i) * ps));
     }
 
     Ok(KindData::Func {
@@ -884,9 +905,9 @@ fn decode_struct(bin: &GoBinary, md: &ModuleData, extra_addr: u64) -> Result<Kin
     let mut fields = Vec::with_capacity(fields_len as usize);
     for i in 0..fields_len as usize {
         let off = i * field_size;
-        let name_ptr = le_word(buf, off, ps);
-        let typ = le_word(buf, off + ps, ps);
-        let offset = le_word(buf, off + 2 * ps, ps);
+        let name_ptr = word(bin, buf, off);
+        let typ = word(bin, buf, off + ps);
+        let offset = word(bin, buf, off + 2 * ps);
 
         // Go 1.7 and 1.8 have no embedded flag: an embedded field is the one
         // whose name is empty, and reflect names it after its type, through a
@@ -923,7 +944,7 @@ fn embedded_field_name(bin: &GoBinary, md: &ModuleData, typ: u64) -> Option<Stri
     };
     let head = bin.read_at_addr(typ, type_header_size(ps))?;
     let s = 4 * ps + 8;
-    let str_off = i32::from_le_bytes(head[s..s + 4].try_into().ok()?);
+    let str_off = i32_at(bin, head, s);
     let name = read_name(bin, md, md.types.wrapping_add(str_off as i64 as u64)).ok()?;
     let name = name.trim_start_matches('*');
     Some(name.rsplit('.').next()?.to_string())
@@ -997,7 +1018,7 @@ fn read_name_pkg_path(bin: &GoBinary, md: &ModuleData, addr: u64) -> Option<Stri
         end += tag_len_bytes as u64 + tag_len;
     }
     let off = bin.read_at_addr(end, 4)?;
-    let off = i32::from_le_bytes([off[0], off[1], off[2], off[3]]);
+    let off = i32_at(bin, off, 0);
     read_name(bin, md, md.types.wrapping_add(off as i64 as u64)).ok()
 }
 
@@ -1026,8 +1047,8 @@ fn decode_interface(bin: &GoBinary, md: &ModuleData, extra_addr: u64) -> Result<
     let mut methods = Vec::with_capacity(methods_len as usize);
     for i in 0..methods_len as usize {
         let off = i * IMETHOD_SIZE;
-        let name_off = i32::from_le_bytes(buf[off..off + 4].try_into().unwrap());
-        let typ_off = i32::from_le_bytes(buf[off + 4..off + 8].try_into().unwrap());
+        let name_off = i32_at(bin, buf, off);
+        let typ_off = i32_at(bin, buf, off + 4);
         let name_addr = md.types.wrapping_add(name_off as i64 as u64);
         let typ_addr = md.types.wrapping_add(typ_off as i64 as u64);
         let name = read_name(bin, md, name_addr).unwrap_or_else(|_| format!("method{i}"));
@@ -1046,5 +1067,5 @@ fn read_uptr(bin: &GoBinary, addr: u64) -> Result<u64> {
     let buf = bin
         .read_at_addr(addr, ps)
         .ok_or_else(|| Error::TypeRecovery(format!("uintptr at 0x{addr:x} unmapped")))?;
-    Ok(le_word(buf, 0, ps))
+    Ok(word(bin, buf, 0))
 }

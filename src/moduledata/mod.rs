@@ -223,7 +223,12 @@ fn detect_name_encoding(bin: &GoBinary, md: &ModuleData) -> NameEnc {
         let Some(hdr) = bin.read_at_addr(type_addr, header) else {
             continue;
         };
-        let str_off = i32::from_le_bytes(hdr[str_offset..str_offset + 4].try_into().unwrap());
+        let raw: [u8; 4] = hdr[str_offset..str_offset + 4].try_into().unwrap();
+        let str_off = if bin.little_endian {
+            i32::from_le_bytes(raw)
+        } else {
+            i32::from_be_bytes(raw)
+        };
         let name_addr = md.types.wrapping_add(str_off as i64 as u64);
         let Some(nbytes) = bin.read_at_addr(name_addr, 1 + 2 + 1024) else {
             continue;

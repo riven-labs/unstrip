@@ -282,8 +282,7 @@ pub fn document(bin: &GoBinary, pcln: &Pclntab<'_>, config: Config) -> Document 
 /// The recovered types, every one once, and what GoReSym lists as
 /// interfaces: for each itab, the types reached from its interface and its
 /// concrete type, then an entry for the itab itself.
-/// None when the type table does not read (big-endian binaries, which the
-/// type reader does not support).
+/// None when the type table does not read.
 fn type_entries(bin: &GoBinary, md: &ModuleData) -> Option<(Vec<TypeEntry>, Vec<TypeEntry>)> {
     let ps = bin.ptr_size;
     let itabs = itabs::recover_all(bin, md).unwrap_or_default();
