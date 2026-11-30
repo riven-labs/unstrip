@@ -221,6 +221,36 @@ fn go115_build_outside_module_mode_has_a_version_and_no_modinfo() {
     assert!(info.path.is_none() && info.main.is_none() && info.deps.is_empty());
 }
 
+#[test]
+fn darwin_literals_reached_through_static_headers_in_data_const() {
+    // Go's darwin images are position-independent, so the read-only string
+    // headers a constant converted to an interface gets sit in
+    // `__DATA_CONST,__rodata`. `fmt.Fprintln(os.Stderr, "strlits connect
+    // failed:", err)` and the two literals `main` prints are reached that way.
+    let Some(bin) = fixture("strlits.darwin-arm64.stripped") else {
+        return;
+    };
+    let report = recover(&bin);
+    for text in [
+        "strlits connect failed:",
+        "strlits non-ascii: h\u{e9}llo w\u{f6}rld",
+    ] {
+        let literal = report
+            .literals
+            .iter()
+            .find(|l| l.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("{text:?} is found"));
+        assert!(
+            literal
+                .headers
+                .iter()
+                .any(|h| h.section == "__DATA_CONST,__rodata"),
+            "{text:?} has its header in __DATA_CONST,__rodata: {:?}",
+            literal.headers
+        );
+    }
+}
+
 /// Windows builds of Go 1.10 and older have no `.rdata`: the linker writes
 /// the read-only data into `.text` after the code.
 const OLD_WINDOWS: [&str; 5] = [

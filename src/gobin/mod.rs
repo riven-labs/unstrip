@@ -663,9 +663,15 @@ fn classify_mach_section(segname: &str, sectname: &str) -> SectionKind {
     }
     match (segname, sectname) {
         ("__TEXT", "__text") => SectionKind::Text,
-        ("__TEXT", "__rodata") | ("__DATA_CONST", "__const") | ("__TEXT", "__const") => {
-            SectionKind::ReadOnlyData
-        }
+        // `__DATA_CONST,__rodata` is Go's relro read-only data: the type
+        // descriptors and the static string headers of composite literals,
+        // which need relocating in a position-independent image and are
+        // read-only once the loader has. The ELF counterpart is
+        // `.data.rel.ro`.
+        ("__TEXT", "__rodata")
+        | ("__DATA_CONST", "__rodata")
+        | ("__DATA_CONST", "__const")
+        | ("__TEXT", "__const") => SectionKind::ReadOnlyData,
         ("__DATA", "__data") => SectionKind::Data,
         // Go's Darwin linker places runtime.firstmoduledata in its own
         // __go_module section rather than in __noptrdata as on ELF. Classify it
