@@ -57,6 +57,7 @@ testdata/*.macho
 !/docs/EXPORTERS.md
 !/docs/LIBRARY.md
 !/docs/ARCHITECTURE.md
+!/docs/BENCHMARK.md
 
 # Python bindings: `maturin develop` puts the built module next to the
 # package, and pytest and the interpreter leave caches.

@@ -9,6 +9,13 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- docs/BENCHMARK.md: unstrip against GoReSym v3.4.1 on the same binaries,
+  with how to reproduce it and a guide to moving a GoReSym pipeline to
+  `--format goresym` with the field mapping. Timed again on this tree over
+  57 builds of one program: GoReSym read 48, with function sets identical
+  to unstrip's on all 48; median 15 ms and 8.4 MB for unstrip, 222 ms and
+  46 MB for GoReSym. The real sample and kubectl numbers come from an
+  outside review of `4f842a2`, marked as such.
 - `--own` keeps only the program's own code in the function listing,
   `--types`, `--strings` and `--format c`: package `main` and the main
   module's packages, as the build info places them, apart from dependency

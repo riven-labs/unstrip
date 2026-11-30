@@ -51,7 +51,7 @@ Speed and memory, wall clock and peak working set, for the whole binary in JSON 
 | 19 samples both read, largest | 179 ms, 47 MB | 2.7 s, 790 MB |
 | kubectl (61 MB) | 0.51 s, 122 MB | 90 s, 6.4 GB, 1.5 GB of JSON |
 
-A function listing alone is close: on kubectl unstrip's listing with signatures took 0.84 s and `GoReSym -d -p` 0.59 s, with 2.9 times unstrip's memory.
+A function listing alone is close: on kubectl unstrip's listing with signatures took 0.84 s and `GoReSym -d -p` 0.59 s, with 2.9 times unstrip's memory. [docs/BENCHMARK.md](./docs/BENCHMARK.md) has the build matrix timed again on 2.2.0 and how to reproduce the numbers.
 
 ### Types in Go syntax
 

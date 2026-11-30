@@ -158,7 +158,7 @@ let location = pcln.pc_location(functions[0].address);
 | String literals with the code using them | amd64, arm64, 386 | no (`-strings` lists values) | not checked | not checked |
 | GoReSym's JSON | `--format goresym` | yes | no | no |
 
-Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26. Against its release v3.4.1, on 56 builds of one program from Go 1.2 to 1.27: GoReSym read none of the Go 1.27 builds, garbled or not, and no Go 1.2 to 1.4 Windows build; it read 0 types from the garble builds it did read; and it took a median 952 ms and 190 MB per real Go sample to unstrip's 54 ms and 19 MB. [COMPARISON.md](./COMPARISON.md) has the measurements (types against redress v1.2.103 and GoReSym, string literals, build info, speed and memory against GoReSym), how each was taken, and which tool fits which job.
+Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26. Against its release v3.4.1, on 56 builds of one program from Go 1.2 to 1.27: GoReSym read none of the Go 1.27 builds, garbled or not, and no Go 1.2 to 1.4 Windows build; it read 0 types from the garble builds it did read; and it took a median 952 ms and 190 MB per real Go sample to unstrip's 54 ms and 19 MB. [COMPARISON.md](./COMPARISON.md) has the measurements (types against redress v1.2.103 and GoReSym, string literals, build info, speed and memory against GoReSym), how each was taken, and which tool fits which job; [docs/BENCHMARK.md](./docs/BENCHMARK.md) has the head-to-head numbers, how to reproduce them, and a guide to moving from GoReSym.
 
 ## Scope and limits
 
@@ -180,6 +180,7 @@ Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, b
 - [docs/LIBRARY.md](./docs/LIBRARY.md): the Rust library.
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md): how the tables are found, and how unstrip handles hostile input.
 - [python/README.md](./python/README.md): the Python package.
+- [docs/BENCHMARK.md](./docs/BENCHMARK.md): unstrip and GoReSym v3.4.1 measured on the same binaries, how to reproduce it, and moving a GoReSym pipeline to `--format goresym`.
 - [COMPARISON.md](./COMPARISON.md): GoReSym, redress and gore.
 - [CHANGELOG.md](./CHANGELOG.md): what changed in each release.
 
