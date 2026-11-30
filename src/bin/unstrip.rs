@@ -98,7 +98,7 @@ struct Args {
     #[arg(long, value_name = "OLD_BINARY", help_heading = "Analysis modes")]
     diff: Option<PathBuf>,
 
-    /// Garble heuristic verdict. Exits 0 clean, 1 garbled, 2 indeterminate, 3 error.
+    /// Garble verdict. Since 2.2.0 exits 0 clean, 1 garbled, 2 indeterminate, 3 error.
     #[arg(long, help_heading = "Analysis modes")]
     detect_garble: bool,
 

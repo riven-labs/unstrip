@@ -84,11 +84,11 @@ $ unstrip featureset --format ghidra > apply.py
 | Inlined frames at a PC | `--addr`, `--addr-file` | 1.16 to 1.27 | any |
 | Method signatures | default listing | 1.7 to 1.27 | any |
 | Standard library signatures, with parameter names | default listing | 1.15 to 1.26 (table releases) | any |
-| Types: layouts, fields, tags, method tables | `--types` | 1.7 to 1.27, little-endian | any |
-| Interface tables (itabs) | `--itabs` | 1.7 to 1.27, little-endian | reachability on amd64, arm64, 386 |
+| Types: layouts, fields, tags, method tables | `--types` | 1.7 to 1.27 | any |
+| Interface tables (itabs) | `--itabs` | 1.7 to 1.27 | reachability on amd64, arm64, 386 |
 | Build info: modules, dependencies, settings | `--buildinfo` | 1.13 to 1.27 | any |
 | Triage summary and garble verdict | `--info`, `--detect-garble` | 1.2 to 1.27 | any |
-| String literals with the code that uses them | `--strings` | all read | amd64, arm64, 386 |
+| String literals with the code that uses them | `--strings` | 1.7 to 1.27; 1.2 to 1.6 few | amd64, arm64, 386 |
 | Call graph and call sites | `--xrefs`, `--xref` | all read | amd64, arm64, 386 |
 | Goroutine and defer targets | `--goroutines` | all read | amd64, arm64, 386 |
 | References to a data address | `--xref-readers`, `--xref-writers` | all read | amd64, arm64, 386 |
@@ -142,20 +142,21 @@ let location = pcln.pc_location(functions[0].address);
 |-|-|-|-|-|
 | Form | CLI, Rust library, Python | CLI | CLI | Go library |
 | Functions, files and lines | Go 1.2+ | Go 1.2+ | Go 1.5+ | Go 1.5+ |
-| Types | Go 1.7+, little-endian | Go 1.5+ | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly |
+| Types | Go 1.7+ | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly |
 | Signatures attached to functions | yes | no | no | no |
 | Ghidra, IDA and Binary Ninja scripts | yes | yes | no | no |
 | Inlined frames on a PC lookup | yes | not checked | no | no |
 | String literals with the code using them | amd64, arm64, 386 | no (`-strings` lists values) | not checked | not checked |
 | GoReSym's JSON | `--format goresym` | yes | no | no |
 
-Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26; unstrip read a garble v0.18.0 build and a Go 1.2 Windows build that GoReSym did not, and GoReSym read the types of the Go 1.5, 1.6 and big-endian builds that unstrip does not. [COMPARISON.md](./COMPARISON.md) has the measurements (types against redress v1.2.103 and GoReSym, string literals against GoReSym), how each was taken, and which tool fits which job.
+Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26. Against its release v3.4.1, on 56 builds of one program from Go 1.2 to 1.27: GoReSym read none of the Go 1.27 builds, garbled or not, and no Go 1.2 to 1.4 Windows build; it read 0 types from the garble builds it did read; and it took a median 952 ms and 190 MB per real Go sample to unstrip's 54 ms and 19 MB. [COMPARISON.md](./COMPARISON.md) has the measurements (types against redress v1.2.103 and GoReSym, string literals, build info, speed and memory against GoReSym), how each was taken, and which tool fits which job.
 
 ## Scope and limits
 
-- Types and itabs are read from Go 1.7, and on little-endian binaries only. Go 1.2 to 1.6 binaries give functions, files and lines; use [GoReSym](https://github.com/mandiant/GoReSym) for the types of Go 1.5 and 1.6 and of big-endian builds.
+- Types and itabs are read from Go 1.7, on little- and big-endian binaries. Go 1.2 to 1.6 binaries give functions, files and lines; [GoReSym](https://github.com/mandiant/GoReSym) lists the func and unnamed types of Go 1.5 and 1.6 builds.
+- String literals are proven from Go 1.7 code on. Go 1.2 to 1.6 code rarely pairs a pointer with a length the way the scanner reads, so few of such a program's literals are found; `--strings-runs` prints the printable runs on every release.
 - Go 1.0 and 1.1, which predate the Go 1.2 pclntab, are not read.
-- Free functions outside the standard library have no signature: the binary records none. Standard library signatures need a Go 1.15 or later binary whose build info names the release, and are missing for generic functions; a binary newer than the last table release (go1.26.0) reads that release.
+- Free functions outside the standard library have no signature: the binary records none. Standard library signatures need a Go 1.15 or later binary whose build info names the release, and are missing for generic functions; a binary of a later minor release than the table's last (go1.26.0) gets them only for the Go 1 compatible API: exported functions and methods outside internal packages.
 - The inline tree, defer records, stack objects and pointer maps of Go 1.2 to 1.15 binaries use older layouts that are not read yet.
 - The code scanners decode amd64, arm64 and 386, not 32-bit arm or other architectures.
 - `--symbols-as` writes little-endian ELF64 and PE, not ELF32, big-endian ELF or Mach-O.
