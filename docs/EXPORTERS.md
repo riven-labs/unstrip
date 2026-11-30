@@ -25,9 +25,41 @@ The IDA and Binary Ninja scripts carry the same functions, labels and declaratio
 
 How to run them:
 
-- Ghidra: the script is Python 3 (`@runtime PyGhidra`), so Ghidra has to be started with PyGhidra (`support/pyghidraRun`, or `support/pyghidraRun -H` for headless); Ghidra 12 ships no Jython. Window -> Script Manager, then run `apply.py`.
+- Ghidra: the script is Python 3 (`@runtime PyGhidra`), so Ghidra has to be started with PyGhidra; Ghidra 12 ships no Jython. See [Setting up PyGhidra](#setting-up-pyghidra). Window -> Script Manager, then run `apply.py`.
 - IDA: File -> Script file (IDAPython 3).
 - Binary Ninja: in the Python console, with `bv` set, `exec(open('apply_binja.py').read())`.
+
+### Which scripts were run in their tool
+
+| Script | Run in the tool | What applies |
+|--------|-----------------|--------------|
+| `--format ghidra` | Yes: Ghidra 12.2 headless through PyGhidra, by hand and in CI (see [How the scripts were tested](#how-the-scripts-were-tested)) | functions, comments, struct declarations, prototypes, labels |
+| `--format ida` | No. It compiles as Python, and its declarations parse with a standard C parser at the recorded sizes and offsets. | functions, comments, struct declarations, labels; no prototypes |
+| `--format binja` | No. Same checks as the IDA script. | functions, comments, struct declarations, labels; no prototypes |
+
+CI runs only the `--format ghidra` script; the `--install-plugin` wrappers, the `--port-symbols` scripts and the `--dispatch-resolver` script are not run in CI.
+
+### Setting up PyGhidra
+
+The Ghidra script needs a Ghidra started through PyGhidra. Ghidra 12.2 carries PyGhidra and its dependencies as wheels under `Ghidra/Features/PyGhidra/pypkg/dist`; among them is JPype, whose wheels there are built for CPython up to 3.13. On CPython 3.14 or newer pip finds no JPype wheel and builds it from source, which needs a C++ compiler. Use CPython 3.13 or older:
+
+```
+# Linux or macOS, Ghidra unpacked in ~/ghidra_12.2_PUBLIC
+python3.13 -m venv ~/pyghidra
+~/pyghidra/bin/pip install --no-index \
+    --find-links ~/ghidra_12.2_PUBLIC/Ghidra/Features/PyGhidra/pypkg/dist pyghidra
+~/pyghidra/bin/python -m pyghidra.ghidra_launch --install-dir ~/ghidra_12.2_PUBLIC ghidra.GhidraRun
+```
+
+On Windows: `py -3.13 -m venv %USERPROFILE%\pyghidra`, then the same `pip install` with `%USERPROFILE%\pyghidra\Scripts\pip`. Ghidra's own `support/pyghidraRun` (`-H` for headless) installs the same wheels, so it needs the same CPython 3.13 or older. Headless, as CI runs it (on CPython 3.13):
+
+```
+python -m pyghidra.ghidra_launch --install-dir ~/ghidra_12.2_PUBLIC \
+    ghidra.app.util.headless.AnalyzeHeadless /tmp/proj featureset \
+    -import featureset -scriptPath . -postScript apply.py -deleteProject
+```
+
+Ghidra 12.2 needs Java 25.
 
 ### Names
 

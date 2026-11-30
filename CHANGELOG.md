@@ -215,6 +215,11 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- docs/EXPORTERS.md says which scripts were run in their tool (the Ghidra
+  script, in Ghidra 12.2 headless and in CI) and which were not (IDA and
+  Binary Ninja), and how to set up PyGhidra: Ghidra 12.2 ships JPype wheels
+  for CPython up to 3.13, so a newer CPython needs a C++ compiler. The README
+  presents the three scripts accordingly.
 - Garble verdicts change. An unknown pclntab magic is no longer conclusive
   alone: one corrupted byte, or a Go release with a new magic, sets it too.
   With an overwritten build version or hashed names it is `garbled` at 1.00

@@ -68,7 +68,7 @@ $ unstrip inline3 --addr 0x49e150
 (physical) main.anchor  example.com/inline3/main.go:26
 ```
 
-A script that applies all of it in Ghidra (IDA and Binary Ninja too):
+A script that applies all of it in Ghidra (IDA and Binary Ninja scripts too, not yet run in those tools):
 
 ```
 $ unstrip featureset --format ghidra > apply.py
@@ -98,7 +98,11 @@ $ unstrip featureset --format ghidra > apply.py
 
 ## Disassembler scripts
 
-`--format ghidra`, `--format ida` and `--format binja` print a Python script that creates every function with its Go name, signature and `file:line`, declares the struct types at their recorded offsets, and labels itabs, type descriptors and moduledata. The Ghidra script also applies method and standard library prototypes with Go ABI storage, and is run headless in CI. `--install-plugin` adds a menu item instead, `--dispatch-resolver ghidra` lists the possible targets of an interface call, and `--diff` with `--port-symbols` carries names from one build to the next. See [docs/EXPORTERS.md](./docs/EXPORTERS.md).
+`--format ghidra` prints a Python script for Ghidra that creates every function with its Go name, signature and `file:line`, declares the struct types at their recorded offsets, applies method and standard library prototypes with Go ABI storage, and labels itabs, type descriptors and moduledata. It is run in Ghidra 12.2 headless in CI. It needs a Ghidra started through PyGhidra on CPython 3.13 or older, since Ghidra 12.2 ships JPype wheels only up to 3.13; [docs/EXPORTERS.md](./docs/EXPORTERS.md#setting-up-pyghidra) says how to set that up.
+
+`--format ida` and `--format binja` print the same functions, comments, declarations and labels for IDA and Binary Ninja, without prototypes. They have not been run in those tools: they compile as Python and their declarations parse with a standard C parser at the recorded sizes and offsets, and that is all that was checked.
+
+`--install-plugin` adds a menu item instead, `--dispatch-resolver ghidra` lists the possible targets of an interface call, and `--diff` with `--port-symbols` carries names from one build to the next. See [docs/EXPORTERS.md](./docs/EXPORTERS.md).
 
 ## Python
 
@@ -144,7 +148,7 @@ let location = pcln.pc_location(functions[0].address);
 | Functions, files and lines | Go 1.2+ | Go 1.2+ | Go 1.5+ | Go 1.5+ |
 | Types | Go 1.7+ | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly |
 | Signatures attached to functions | yes | no | no | no |
-| Ghidra, IDA and Binary Ninja scripts | yes | yes | no | no |
+| Ghidra, IDA and Binary Ninja scripts | Ghidra run in CI; IDA and Binary Ninja not run in the tool | yes | no | no |
 | Inlined frames on a PC lookup | yes | not checked | no | no |
 | String literals with the code using them | amd64, arm64, 386 | no (`-strings` lists values) | not checked | not checked |
 | GoReSym's JSON | `--format goresym` | yes | no | no |
