@@ -80,6 +80,9 @@ build_hello_version go1.23.0 hello.go123.stripped
 build_hello_version go1.24.0 hello.go124.stripped
 build_hello_version go1.25.0 hello.go125.stripped
 build_hello_version go1.26.0 hello.go126.stripped
+# A release newer than the standard library table (go1.26.0). GO127 names its
+# go command when no go1.27.1 wrapper is on PATH.
+build_hello_version "${GO127:-go1.27.1}" hello.go127.stripped
 
 # featureset.go is a richer program (interfaces+itabs, generics, struct methods,
 # goroutines, crypto) built with every release, so the tests pin type, itab, and

@@ -1866,10 +1866,23 @@ fn stdlib_signatures(
     bin: &GoBinary,
     functions: &[unstrip::Function],
 ) -> std::collections::HashMap<u64, stdsigs::Signature> {
-    match stdsigs::context(bin, functions) {
-        Some((release, platform)) => stdsigs::by_pc(functions, release, &platform),
-        None => std::collections::HashMap::new(),
+    let Some(context) = stdsigs::context(bin, functions) else {
+        return std::collections::HashMap::new();
+    };
+    // The script exporters read the table twice; say it once.
+    static NOTED: std::sync::Once = std::sync::Once::new();
+    if context.newer_than_table {
+        NOTED.call_once(|| {
+            eprintln!(
+                "unstrip: {} is newer than the standard library table (up to {}): only exported \
+             functions and methods outside internal packages, whose signatures the Go 1 \
+             compatibility promise keeps, get a table signature",
+                context.go_version,
+                context.release.name()
+            )
+        });
     }
+    stdsigs::by_pc(functions, &context)
 }
 
 /// The signature as the text outputs append it to a name: a standard

@@ -2887,3 +2887,49 @@ fn stdlib_functions_take_the_table_signature_of_their_release() {
         "the comment names the table release"
     );
 }
+
+/// A binary built with a Go release past the table's last (go1.27.1 against
+/// go1.26.0) gets table signatures only for the Go 1 API, whose signatures
+/// cannot change, and stderr says so.
+#[test]
+#[cfg(feature = "stdlib-signatures")]
+fn a_release_past_the_table_keeps_only_the_go1_api() {
+    let Some(path) = fixture("hello.go127.stripped") else {
+        return;
+    };
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_unstrip"))
+        .arg(&path)
+        .args(["--format", "json"])
+        .output()
+        .expect("run unstrip");
+    assert!(out.status.success(), "unstrip --format json failed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("newer than the standard library table (up to go1.26.0)"),
+        "{stderr}"
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    let functions = report["functions"].as_array().expect("functions");
+    let from_table: Vec<&str> = functions
+        .iter()
+        .filter(|f| f["signature_source"] == "stdlib")
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert!(from_table.contains(&"fmt.Fprintln"), "{from_table:?}");
+    for name in [
+        "fmt.(*pp).fmtString",
+        "runtime.decoderune",
+        "runtime.newproc",
+    ] {
+        assert!(
+            !from_table.contains(&name),
+            "{name} is not Go 1 API, so go1.26.0 does not vouch for it"
+        );
+    }
+    for name in &from_table {
+        assert!(
+            !name.contains("internal/"),
+            "{name} is in an internal package"
+        );
+    }
+}

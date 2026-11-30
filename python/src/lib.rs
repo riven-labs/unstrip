@@ -362,7 +362,7 @@ fn compute_signatures(
         None => HashMap::new(),
     };
     let stdlib = match stdsigs::context(bin, functions) {
-        Some((release, platform)) => stdsigs::by_pc(functions, release, &platform),
+        Some(context) => stdsigs::by_pc(functions, &context),
         None => HashMap::new(),
     };
     unstrip::funcsig::with_sources(reflection, &stdlib)
