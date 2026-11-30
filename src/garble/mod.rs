@@ -498,128 +498,146 @@ impl ReflectNames {
     }
 }
 
-/// Smallest pair count we will accept as the name table. A handful of valid
-/// string headers can occur by chance in any data section; a sorted run this
-/// long of identifier-charset keys does not.
-const MIN_NAME_PAIRS: usize = 8;
+/// The most pairs a name table is read with. garble's own benchmark sizes a
+/// large program's table at two thousand names.
+const MAX_NAME_PAIRS: u64 = 1 << 20;
 
 /// Recover garble's obfuscated-to-original reflected-name dictionary, if the
 /// binary carries one. Returns None on a non-garbled binary (no such table) or
 /// when the table can't be located.
+///
+/// garble injects the table into the main package as
+/// `var _originalNamePairs = []string{obf, orig, ...}`, so the binary holds
+/// a slice header `{ptr, len, cap}` in data with `len == cap`, an even
+/// count, pointing at the string headers. A table is accepted on its
+/// structure, whatever its size: the slice header, every key a name garble's
+/// hash makes (6 to 12 characters of its base64 alphabet, not starting with a
+/// digit, exported exactly when the original is), the keys strictly
+/// ascending, and a pclntab magic no Go release has used, which garble always
+/// writes. garble v0.18 no longer hashes the reflect internals, so a small
+/// program's table holds only a few pairs.
 pub fn recover_reflect_names(bin: &GoBinary) -> Option<ReflectNames> {
     let ps = bin.pointer_size();
-    if !matches!(ps, 4 | 8) || !bin.little_endian {
-        return None; // little-endian string headers only for now
+    if !matches!(ps, 4 | 8) {
+        return None;
     }
-    // A string header is two words: 16 bytes on 64-bit, 8 on 32-bit.
-    let hdr = 2 * ps;
+    let magic_is_official = crate::pclntab::Pclntab::parse(bin)
+        .map(|p| p.magic_is_official())
+        .unwrap_or(true);
+    if magic_is_official {
+        return None;
+    }
+    let word = |b: &[u8]| -> u64 {
+        let mut v = 0u64;
+        for k in 0..ps {
+            let byte = if bin.little_endian {
+                b[k]
+            } else {
+                b[ps - 1 - k]
+            };
+            v |= (byte as u64) << (8 * k);
+        }
+        v
+    };
+    let in_data = |addr: u64| {
+        bin.section_for_addr(addr).is_some_and(|s| {
+            matches!(
+                s.kind,
+                SectionKind::Data | SectionKind::NoPtrData | SectionKind::ReadOnlyData
+            )
+        })
+    };
     let mut best: Option<ReflectNames> = None;
     for section in &bin.sections {
-        // The table lives in writable or read-only data, never in code or bss.
-        match section.kind {
-            SectionKind::Data | SectionKind::NoPtrData | SectionKind::ReadOnlyData => {}
-            _ => continue,
+        // The slice header is a pointer-holding global: writable data.
+        if !matches!(section.kind, SectionKind::Data | SectionKind::NoPtrData) {
+            continue;
         }
         let start = section.file_offset.min(bin.bytes.len());
         let end = section
             .file_offset
             .saturating_add(section.file_size)
             .min(bin.bytes.len());
-        let mut off = start;
-        while off + hdr <= end {
-            // A run is consecutive string headers that each resolve to a
-            // short printable string.
-            if string_header(bin, off, ps).is_some() {
-                let mut run = Vec::new();
-                let mut p = off;
-                while p + hdr <= end {
-                    match string_header(bin, p, ps) {
-                        Some(s) => run.push(s),
-                        None => break,
-                    }
-                    p += hdr;
-                }
-                if let Some(map) = pairs_from_run(&run) {
-                    if best.as_ref().is_none_or(|b| map.len() > b.len()) {
-                        best = Some(map);
+        let bytes = &bin.bytes[start..end];
+        let mut off = 0;
+        while off + 3 * ps <= bytes.len() {
+            let len = word(&bytes[off + ps..]);
+            let cap = word(&bytes[off + 2 * ps..]);
+            let shaped = len == cap && len >= 2 && len % 2 == 0 && len / 2 <= MAX_NAME_PAIRS;
+            if shaped {
+                let ptr = word(&bytes[off..]);
+                if in_data(ptr) {
+                    if let Some(names) = table_at(bin, ptr, len / 2, &word) {
+                        if best.as_ref().is_none_or(|b| names.len() > b.len()) {
+                            best = Some(names);
+                        }
                     }
                 }
-                off = p.max(off + hdr);
-            } else {
-                off += ps;
             }
-        }
-    }
-    best.filter(|m| !m.is_empty())
-}
-
-/// Read a Go string header (`{data *byte; len int}`) at file offset `off` and
-/// return the pointed-to string when it is a short printable run.
-fn string_header(bin: &GoBinary, off: usize, ps: usize) -> Option<String> {
-    let word = |at: usize| -> Option<u64> {
-        let b = bin.bytes.get(at..at + ps)?;
-        Some(if ps == 8 {
-            u64::from_le_bytes(b.try_into().ok()?)
-        } else {
-            u32::from_le_bytes(b.try_into().ok()?) as u64
-        })
-    };
-    let ptr = word(off)?;
-    let len = word(off + ps)?;
-    if len == 0 || len > 128 {
-        return None;
-    }
-    let bytes = bin.read_at_addr(ptr, len as usize)?;
-    if bytes.iter().all(|&b| b.is_ascii_graphic() || b == b' ') {
-        Some(String::from_utf8_lossy(bytes).into_owned())
-    } else {
-        None
-    }
-}
-
-/// Interpret a run of string-header strings as the `[obf, orig, ...]` table.
-/// garble sorts the array by the obfuscated key, so the table shows up as a
-/// long stretch of pairs whose key column is strictly ascending and
-/// identifier-charset. The run may also absorb adjacent, unrelated string
-/// headers, so rather than demanding the whole run qualify, take the longest
-/// contiguous segment of ascending identifier keys under each pairing
-/// alignment. The wrong alignment (keys land on the original column) is not
-/// sorted, so its longest segment stays short.
-fn pairs_from_run(run: &[String]) -> Option<ReflectNames> {
-    let mut best: Option<ReflectNames> = None;
-    for align in [0usize, 1] {
-        let pairs: Vec<(&String, &String)> = (align..run.len().saturating_sub(1))
-            .step_by(2)
-            .map(|i| (&run[i], &run[i + 1]))
-            .collect();
-        let mut j = 0;
-        while j < pairs.len() {
-            let mut k = j;
-            while k < pairs.len()
-                && is_identifier_token(pairs[k].0)
-                && (k == j || pairs[k - 1].0 < pairs[k].0)
-            {
-                k += 1;
-            }
-            if k - j >= MIN_NAME_PAIRS {
-                let map: std::collections::HashMap<String, String> = pairs[j..k]
-                    .iter()
-                    .map(|(key, val)| ((*key).clone(), (*val).clone()))
-                    .collect();
-                if best.as_ref().is_none_or(|b| map.len() > b.len()) {
-                    best = Some(ReflectNames { obf_to_orig: map });
-                }
-            }
-            j = k.max(j + 1);
+            off += ps;
         }
     }
     best
 }
 
-/// A garble key is a base64-derived identifier: only `[A-Za-z0-9_]`, no dots or
-/// slashes, within a plausible hash length.
-fn is_identifier_token(s: &str) -> bool {
-    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+/// The name table of `n_pairs` pairs whose string headers start at `addr`,
+/// when every pair has the shape garble writes.
+fn table_at(
+    bin: &GoBinary,
+    addr: u64,
+    n_pairs: u64,
+    word: &dyn Fn(&[u8]) -> u64,
+) -> Option<ReflectNames> {
+    let ps = bin.pointer_size();
+    let headers = bin.read_at_addr(addr, usize::try_from(n_pairs).ok()? * 4 * ps)?;
+    let string_at = |i: usize| -> Option<&str> {
+        let at = i * 2 * ps;
+        let ptr = word(&headers[at..]);
+        let len = word(&headers[at + ps..]);
+        if len == 0 || len > 256 {
+            return None;
+        }
+        let bytes = bin.read_at_addr(ptr, len as usize)?;
+        if !bytes.iter().all(|&b| b.is_ascii_graphic() || b == b' ') {
+            return None;
+        }
+        std::str::from_utf8(bytes).ok()
+    };
+    let mut obf_to_orig = std::collections::HashMap::new();
+    let mut prev: Option<&str> = None;
+    for i in 0..n_pairs as usize {
+        let key = string_at(2 * i)?;
+        let orig = string_at(2 * i + 1)?;
+        if !is_garble_hash(key) || key == orig || prev.is_some_and(|p| p >= key) {
+            return None;
+        }
+        if is_go_identifier(orig) && is_exported(key) != is_exported(orig) {
+            return None;
+        }
+        prev = Some(key);
+        obf_to_orig.insert(key.to_string(), orig.to_string());
+    }
+    Some(ReflectNames { obf_to_orig })
+}
+
+/// A name garble's hash makes: 6 to 12 characters of URL-safe base64 with
+/// `-` turned into `a`, so `[A-Za-z0-9_]`, and never a leading digit.
+fn is_garble_hash(s: &str) -> bool {
+    (6..=12).contains(&s.len())
+        && !s.as_bytes()[0].is_ascii_digit()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_go_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_exported(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
 }
 
 #[cfg(test)]

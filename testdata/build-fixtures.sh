@@ -331,6 +331,17 @@ if command -v "$GARBLE" >/dev/null 2>&1 && [ -d gtest ]; then
     (cd gtest && GOOS=linux GOARCH=amd64 "$GARBLE" build -ldflags='-s -w' -o ../gtest.garbled.stripped .)
 fi
 
+# gtest with garble v0.18.0, which needs Go 1.27 and no longer hashes the
+# reflect internals, so the name table holds only the program's own four
+# names. Set GARBLE018 to that garble, with a Go 1.27 toolchain first on PATH.
+if [ -n "${GARBLE018:-}" ] && [ -d gtest ]; then
+    for arch in amd64 386; do
+        echo "building gtest.garbled018.linux-$arch.stripped"
+        (cd gtest && GOOS=linux GOARCH=$arch CGO_ENABLED=0 GOTOOLCHAIN=local \
+            "$GARBLE018" build -ldflags='-s -w' -o "../gtest.garbled018.linux-$arch.stripped" .)
+    done
+fi
+
 # Plain build of the same reflected program: its Account struct carries json
 # tags, so the struct-tag recovery test has a clean fixture.
 if [ -d gtest ]; then
