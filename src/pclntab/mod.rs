@@ -1086,6 +1086,7 @@ mod tests {
             pclntab_size: n,
             pclntab_addr: 0x1000,
             text_addr: 0x1000,
+            source: crate::gobin::Source::File,
         }
     }
 

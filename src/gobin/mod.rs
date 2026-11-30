@@ -7,7 +7,13 @@ use crate::error::Error;
 use crate::Result;
 
 pub(crate) mod embedded;
+mod load;
+mod mapped;
+pub mod minidump;
 pub(crate) mod segments;
+
+pub use embedded::{embedded_images, EmbeddedImage};
+pub use load::Select;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -157,6 +163,68 @@ pub struct GoBinary {
     /// found and agrees with the table, otherwise the start of the first text
     /// section. The two differ when an external linker put C code first.
     pub text_addr: u64,
+    /// Where these bytes came from: the file itself, a Go program inside it,
+    /// or memory. Every address is the image's runtime address either way;
+    /// file offsets (`pclntab_offset`, a section's `file_offset`) count from
+    /// the start of `bytes`.
+    pub source: Source,
+}
+
+/// Where the bytes a [`GoBinary`] reads came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Source {
+    /// The input file, read as the container it is.
+    File,
+    /// A Go program inside the input, read from its own ELF, PE or Mach-O
+    /// header at `offset`: `bytes` are the input's `offset..offset + len`.
+    Embedded { offset: usize, len: usize },
+    /// Memory, each section at its virtual address: byte `i` of `bytes` was
+    /// at address `base + i` in the process.
+    Mapped(Mapped),
+}
+
+/// A Go program read from memory. See [`Source::Mapped`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Mapped {
+    /// The address the image's first byte was mapped at.
+    pub base: u64,
+    pub base_from: BaseSource,
+    /// The container whose headers the image was read with. None when they
+    /// were wiped or absent: the section map was rebuilt from the
+    /// moduledata, and the container stands for the platform the build info
+    /// or the entry point names.
+    pub headers: Option<Container>,
+    /// The module's name in a minidump's module list.
+    pub module: Option<String>,
+}
+
+/// Where a memory image's base address was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BaseSource {
+    /// Given by the caller.
+    Given,
+    /// The moduledata's pointer to the pclntab, less the pclntab's offset in
+    /// the image: what the runtime itself used, so it holds after ASLR.
+    ModuleData,
+    /// The image base the PE header records. Used only when no moduledata
+    /// points at the pclntab.
+    Header,
+    /// The module's base in a minidump's module list.
+    ModuleList,
+}
+
+impl BaseSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BaseSource::Given => "given",
+            BaseSource::ModuleData => "moduledata",
+            BaseSource::Header => "header",
+            BaseSource::ModuleList => "module_list",
+        }
+    }
 }
 
 impl GoBinary {
@@ -175,16 +243,46 @@ impl GoBinary {
     /// in the container references and that positive evidence ties to another
     /// image is refused with [`Error::EmbeddedGoImage`], which says where the
     /// embedded program sits and, when its header is intact, how to carve it.
+    ///
+    /// The input is read as the container it is. [`GoBinary::load`] also
+    /// follows a Go program carried inside the file and reads memory images.
     pub fn parse(bytes: Vec<u8>) -> Result<Self> {
-        // A Mach-O universal (fat) binary holds several arch slices. Select one
-        // and parse it as a standalone Mach-O so every offset is consistent.
-        // A slice is a thin Mach-O, so it is parsed as one: a slice that is
-        // itself fat (one pointing back at its own header) is an error here,
-        // not another level of unpacking.
-        if let Some(slice) = fat_slice(&bytes) {
-            return parse_container(slice, true);
-        }
-        parse_container(bytes, true)
+        parse_file(bytes).map_err(|(err, _)| err)
+    }
+
+    /// Read the input at `path` as `select` says. See [`GoBinary::load`].
+    pub fn open_with<P: AsRef<Path>>(path: P, select: &Select) -> Result<Self> {
+        let bytes = fs::read(path)?;
+        Self::load(bytes, select)
+    }
+
+    /// Read a Go program from `bytes` the way the command line does.
+    ///
+    /// With nothing selected: a minidump gives its one module that holds a Go
+    /// program; a PE in its mapped layout is read as memory; any other file
+    /// is read as itself, and when it has no Go metadata of its own and
+    /// carries exactly one Go program with its own header, that program is
+    /// read in place ([`Source::Embedded`]). Several such programs give
+    /// [`Error::SeveralGoImages`]. A file that is no container and carries no
+    /// program is tried as memory whose headers were wiped. A selection picks
+    /// an image instead: see [`Select`].
+    pub fn load(bytes: Vec<u8>, select: &Select) -> Result<Self> {
+        load::load(bytes, select)
+    }
+
+    /// Read the Go program whose ELF, PE or Mach-O header starts at file
+    /// offset `offset` of `bytes`, to the end its own header gives.
+    pub fn parse_embedded(bytes: &[u8], offset: usize) -> Result<Self> {
+        embedded::parse_at(bytes, offset)
+    }
+
+    /// Read `bytes` as memory in its mapped layout: each section at its
+    /// virtual address from the image's first byte, with the PE or ELF
+    /// headers intact or wiped. `base` is the address the first byte was
+    /// mapped at; without it the base is read from the moduledata's pointer
+    /// to the pclntab. Every address the result gives is a runtime address.
+    pub fn parse_mapped(bytes: Vec<u8>, base: Option<u64>) -> Result<Self> {
+        mapped::parse(bytes, base, None)
     }
 
     pub fn pclntab_slice(&self) -> &[u8] {
@@ -236,7 +334,7 @@ impl GoBinary {
         if let Some(bytes) = self.read_at_addr(addr, len) {
             return Some(bytes);
         }
-        if self.container != Container::Elf {
+        if !self.elf_file_layout() {
             return None;
         }
         let seg = segments::read(&self.bytes)?;
@@ -267,7 +365,7 @@ impl GoBinary {
         {
             return true;
         }
-        if self.container != Container::Elf {
+        if !self.elf_file_layout() {
             return false;
         }
         segments::read(&self.bytes).is_some_and(|seg| {
@@ -275,6 +373,13 @@ impl GoBinary {
                 .iter()
                 .any(|ph| past_file(ph.p_vaddr, ph.p_filesz, ph.p_memsz))
         })
+    }
+
+    /// Whether `bytes` are an ELF file whose program headers map file offsets,
+    /// so the PT_LOAD segments can stand in for the section map. A memory
+    /// image keeps the headers, but its bytes already sit at their addresses.
+    fn elf_file_layout(&self) -> bool {
+        self.container == Container::Elf && !matches!(self.source, Source::Mapped(_))
     }
 
     /// The executable bytes at `addr`, up to `max` of them, clamped to the end of
@@ -324,24 +429,48 @@ struct Described {
     pclntab_scanned: bool,
 }
 
+/// A parse that failed, with the bytes it was given back, so the caller can
+/// read them another way without holding a second copy.
+type Failed = (Error, Vec<u8>);
+
+/// [`GoBinary::parse`], giving the bytes back on failure.
+fn parse_file(bytes: Vec<u8>) -> std::result::Result<GoBinary, Failed> {
+    // A Mach-O universal (fat) binary holds several arch slices. Select one
+    // and parse it as a standalone Mach-O so every offset is consistent.
+    // A slice is a thin Mach-O, so it is parsed as one: a slice that is
+    // itself fat (one pointing back at its own header) is an error here,
+    // not another level of unpacking.
+    match fat_slice(&bytes) {
+        Some(slice) => parse_container(slice, true).map_err(|err| (err, bytes)),
+        None => parse_container_keep(bytes, true),
+    }
+}
+
 /// Parse one (non-fat) container. With `check_embedded`, a scanned pclntab is
 /// put through [`embedded::verdict`]; one that belongs to an embedded image is
 /// skipped and the scan resumes, so a Go program that carries another Go
 /// program as data still opens as itself. The image parse that confirms an
 /// embedded header calls this without the check, which bounds the recursion.
-fn parse_container(mut bytes: Vec<u8>, check_embedded: bool) -> Result<GoBinary> {
+fn parse_container(bytes: Vec<u8>, check_embedded: bool) -> Result<GoBinary> {
+    parse_container_keep(bytes, check_embedded).map_err(|(err, _)| err)
+}
+
+fn parse_container_keep(
+    mut bytes: Vec<u8>,
+    check_embedded: bool,
+) -> std::result::Result<GoBinary, Failed> {
     let mut skip: Vec<usize> = Vec::new();
     let mut embedded_err: Option<Error> = None;
     loop {
         let d = match describe(&bytes, &skip) {
             Ok(d) => d,
-            Err(e) => return Err(embedded_err.unwrap_or(e)),
+            Err(e) => return Err((embedded_err.unwrap_or(e), bytes)),
         };
         let scanned = d.pclntab_scanned;
         let offset = d.pclntab_offset;
         let bin = match finish(bytes, d) {
             Ok(bin) => bin,
-            Err(e) => return Err(embedded_err.unwrap_or(e)),
+            Err((e, bytes)) => return Err((embedded_err.unwrap_or(e), bytes)),
         };
         if !check_embedded || !scanned {
             return Ok(bin);
@@ -359,7 +488,7 @@ fn parse_container(mut bytes: Vec<u8>, check_embedded: bool) -> Result<GoBinary>
             }
         }
         if skip.len() + 1 >= embedded::MAX_CANDIDATES {
-            return Err(embedded_err.unwrap_or(Error::NoPclntab));
+            return Err((embedded_err.unwrap_or(Error::NoPclntab), bin.bytes));
         }
         skip.push(offset);
         bytes = bin.bytes;
@@ -1088,15 +1217,16 @@ fn go12_table_at(
     Some(available)
 }
 
-fn finish(bytes: Vec<u8>, d: Described) -> Result<GoBinary> {
+fn finish(bytes: Vec<u8>, d: Described) -> std::result::Result<GoBinary, Failed> {
     if d.pclntab_offset >= bytes.len() || d.pclntab_offset + d.pclntab_size > bytes.len() {
-        return Err(Error::BadPclntab {
+        let err = Error::BadPclntab {
             offset: d.pclntab_offset,
             reason: format!(
                 "section bounds out of range (file is {} bytes)",
                 bytes.len()
             ),
-        });
+        };
+        return Err((err, bytes));
     }
     // Clamp every section's file range to the bytes we actually hold. A crafted
     // header can declare a file_offset/file_size past the end of the input (or
@@ -1121,6 +1251,7 @@ fn finish(bytes: Vec<u8>, d: Described) -> Result<GoBinary> {
         pclntab_size: d.pclntab_size,
         pclntab_addr: d.pclntab_addr,
         text_addr: d.text_addr,
+        source: Source::File,
     };
 
     // When the section table was stripped, `text_addr` is only the executable
@@ -1346,6 +1477,7 @@ mod tests {
             pclntab_size: 0,
             pclntab_addr: 0,
             text_addr: 0x1000,
+            source: Source::File,
         };
         assert_eq!(bin.read_at_addr(0x1000, 16), None);
         assert_eq!(bin.read_at_addr(0x1008, 8), None);
@@ -1385,6 +1517,7 @@ mod tests {
             pclntab_size: 0,
             pclntab_addr: 0,
             text_addr: 0x1000,
+            source: Source::File,
         };
         // A full window inside .text borrows the loaded bytes.
         assert_eq!(

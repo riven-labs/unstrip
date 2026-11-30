@@ -94,6 +94,40 @@ pub enum Error {
         /// The embedded program's `GOARCH`, when known.
         goarch: Option<String>,
     },
+
+    /// The file has no Go metadata of its own and carries several Go
+    /// programs, each with its own header, so none is read without a choice.
+    /// [`crate::gobin::Select`] picks one by its index here (from 1) or its
+    /// offset.
+    #[error(
+        "the file has no Go metadata of its own and carries {} Go programs: {}; pick one with          --image N or --offset",
+        .images.len(),
+        image_list(.images)
+    )]
+    SeveralGoImages {
+        images: Vec<crate::gobin::EmbeddedImage>,
+    },
+
+    /// The image a selection names is not there, or does not read.
+    #[error("{0}")]
+    Image(String),
+
+    /// A memory image whose Go metadata does not read in its mapped layout.
+    #[error("memory image: {0}")]
+    Mapped(String),
+}
+
+fn image_list(images: &[crate::gobin::EmbeddedImage]) -> String {
+    let mut list = Vec::new();
+    for (i, image) in images.iter().enumerate() {
+        list.push(format!(
+            "{} at file offset 0x{:x}{}",
+            i + 1,
+            image.offset,
+            platform_suffix(image.goos.as_deref(), image.goarch.as_deref())
+        ));
+    }
+    list.join(", ")
 }
 
 fn platform_suffix(goos: Option<&str>, goarch: Option<&str>) -> String {

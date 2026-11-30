@@ -244,6 +244,10 @@ pub enum Reason {
     NotAContainer,
     /// A Go table was found and did not decode.
     Damaged,
+    /// The image a selection names is not in the input, or a memory image
+    /// does not read in its mapped layout ([`Error::Image`],
+    /// [`Error::Mapped`]).
+    Image,
 }
 
 /// Explains `err`, the error opening `bytes` as a Go binary gave, from the
@@ -265,11 +269,14 @@ pub fn diagnose(bytes: &[u8], err: &Error) -> Option<Unreadable> {
     let container_failed =
         probe.is_none() || matches!(err, Error::UnknownContainer | Error::Goblin(_));
     let carried = match container_failed {
-        true => crate::gobin::embedded::find_image(bytes),
+        true => crate::gobin::embedded_images(bytes).into_iter().next(),
         false => None,
     };
     let (reason, detail) = match (err, &packer, truncated, &probe) {
-        (Error::EmbeddedGoImage { .. }, ..) => (Reason::EmbeddedGoImage, err.to_string()),
+        (Error::EmbeddedGoImage { .. } | Error::SeveralGoImages { .. }, ..) => {
+            (Reason::EmbeddedGoImage, err.to_string())
+        }
+        (Error::Image(_) | Error::Mapped(_), ..) => (Reason::Image, err.to_string()),
         (_, Some(packer), ..) => {
             let mut detail = format!(
                 "packed: {packer}; the Go tables are compressed or encrypted until the file is unpacked"
@@ -298,8 +305,8 @@ pub fn diagnose(bytes: &[u8], err: &Error) -> Option<Unreadable> {
                 Reason::EmbeddedGoImage,
                 format!(
                     "{what}, but a Go program{platform} starts at file offset 0x{:x} and runs \
-                     {} bytes; carve those bytes out to read it",
-                    image.offset, image.len
+                     {} bytes; read it with --offset 0x{:x}, or write it out with --carve",
+                    image.offset, image.len, image.offset
                 ),
             )
         }

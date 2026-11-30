@@ -276,6 +276,7 @@ fn build(ver: Ver, funcs: &[SFunc]) -> GoBinary {
         pclntab_size: pcln_len,
         pclntab_addr: PCLN_ADDR,
         text_addr: TEXT_START,
+        source: crate::gobin::Source::File,
         bytes,
     }
 }

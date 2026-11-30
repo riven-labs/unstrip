@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use serde::Serialize;
 
 use crate::funcsig::{FunctionSignature, SignatureSource};
-use crate::gobin::GoBinary;
+use crate::gobin::{GoBinary, Source};
 use crate::pclntab::{Function, Pclntab};
 
 /// The version of the shape of every `--format json` document, its first
@@ -31,6 +31,9 @@ struct Report<'a> {
     /// None on a Go 1.2 to 1.17 table, which has no text start.
     text_start: Option<u64>,
     function_count: usize,
+    /// Where the program was read, when not as the input file itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<serde_json::Value>,
     functions: Vec<FunctionView<'a>>,
 }
 
@@ -130,6 +133,7 @@ pub fn write_function_list<W: Write>(
                 pclntab_size: bin.pclntab_size,
                 text_start: pcln.text_base(),
                 function_count: functions.len(),
+                image: image_json(&bin.source),
                 functions: views,
             };
             serde_json::to_writer_pretty(&mut *w, &report).map_err(io::Error::other)?;
@@ -298,9 +302,69 @@ pub fn write_triage<W: Write>(
     write_section_map(w, bin)
 }
 
+/// The `image` object a JSON document carries when the program was not read
+/// as the input file itself: `kind` `embedded` with the file `offset` and
+/// `len`, or `memory` with the `base`, where the base was read (`base_from`),
+/// the `headers` read (null when wiped) and a minidump's `module`.
+pub fn image_json(source: &Source) -> Option<serde_json::Value> {
+    match source {
+        Source::File => None,
+        Source::Embedded { offset, len } => Some(serde_json::json!({
+            "kind": "embedded",
+            "offset": offset,
+            "len": len,
+        })),
+        Source::Mapped(mapped) => Some(serde_json::json!({
+            "kind": "memory",
+            "base": mapped.base,
+            "base_from": mapped.base_from.as_str(),
+            "headers": mapped.headers.map(|c| c.as_str()),
+            "module": mapped.module,
+        })),
+    }
+}
+
+/// Where the program was read, as a phrase for text output. None when it was
+/// read as the input file itself.
+pub fn image_line(source: &Source) -> Option<String> {
+    use crate::gobin::BaseSource;
+    match source {
+        Source::File => None,
+        Source::Embedded { offset, len } => Some(format!(
+            "the Go program at file offset 0x{offset:x} ({len} bytes) inside the file"
+        )),
+        Source::Mapped(mapped) => {
+            let from = match mapped.base_from {
+                BaseSource::Given => "as given",
+                BaseSource::ModuleData => "from the moduledata",
+                BaseSource::Header => "from the PE header; no moduledata found",
+                BaseSource::ModuleList => "from the module list",
+            };
+            let layout = match mapped.headers {
+                Some(container) => format!("{} headers", container.as_str()),
+                None => "headers wiped, sections from the moduledata".to_string(),
+            };
+            let what = match &mapped.module {
+                Some(module) => format!(
+                    "module {} of the minidump",
+                    crate::gobin::minidump::file_name(module)
+                ),
+                None => "memory".to_string(),
+            };
+            Some(format!(
+                "{what}, mapped at 0x{:x} ({from}), {layout}",
+                mapped.base
+            ))
+        }
+    }
+}
+
 /// Container, pclntab placement and the table's header facts.
 fn write_layout<W: Write>(w: &mut W, bin: &GoBinary, pcln: &Pclntab<'_>) -> io::Result<()> {
     let size_kb = bin.pclntab_size / 1024;
+    if let Some(line) = image_line(&bin.source) {
+        writeln!(w, "image:         {line}")?;
+    }
     writeln!(
         w,
         "container:     {} ({}, {})",

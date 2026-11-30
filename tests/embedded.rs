@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use unstrip::gobin::GoBinary;
+use unstrip::gobin::{GoBinary, Select, Source};
 use unstrip::pclntab::Pclntab;
 use unstrip::Error;
 
@@ -328,4 +328,201 @@ fn a_go_program_behind_a_junk_prefix_is_named_with_its_offset() {
         unstrip::triage::Reason::NotAContainer,
         "junk alone holds no program"
     );
+}
+
+/// Function table, type names and build info, for telling two reads apart.
+type Program = (Vec<(u64, String)>, Vec<(u64, String)>, Option<String>);
+
+fn program(bin: &GoBinary) -> Program {
+    let types = unstrip::moduledata::ModuleData::locate(bin)
+        .ok()
+        .and_then(|md| unstrip::types::recover_all(bin, &md).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| (t.addr, t.name))
+        .collect();
+    let info = unstrip::buildinfo::BuildInfo::parse(bin)
+        .ok()
+        .map(|bi| format!("{bi:?}"));
+    (function_table(bin), types, info)
+}
+
+fn select(image: Option<usize>, offset: Option<usize>) -> Select {
+    Select {
+        image,
+        offset,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_go_program_behind_a_junk_prefix_is_read_in_place() {
+    for name in [
+        "hello.linux-amd64.stripped",
+        "beacon.windows-amd64.stripped.exe",
+        "hello.darwin-arm64.stripped",
+        "featureset.windows-386.stripped.exe",
+    ] {
+        let Some(original) = fixture(name) else {
+            continue;
+        };
+        let want = program(&GoBinary::parse(original.clone()).unwrap());
+        let mut bytes = b"\0JUNKDATA".repeat(100);
+        let offset = bytes.len();
+        bytes.extend_from_slice(&original);
+
+        let bin = GoBinary::load(bytes.clone(), &Select::default()).expect(name);
+        assert_eq!(
+            bin.source,
+            Source::Embedded {
+                offset,
+                len: original.len()
+            },
+            "{name}"
+        );
+        assert_eq!(
+            program(&bin),
+            want,
+            "{name}: the same program at the same addresses"
+        );
+        assert!(!want.1.is_empty(), "{name}: types compared");
+        // Picked by offset, and the bytes it read are the program's.
+        let bin = GoBinary::load(bytes.clone(), &select(None, Some(offset))).unwrap();
+        assert_eq!(bin.bytes, original, "{name}");
+        // The file itself has no Go metadata.
+        assert!(GoBinary::load(bytes, &select(Some(0), None)).is_err());
+    }
+}
+
+#[test]
+fn a_go_program_a_non_go_pe_carries_is_read_in_place() {
+    let Some(elf) = hello_with_zero_text_start() else {
+        return;
+    };
+    let want = program(&GoBinary::parse(elf.clone()).unwrap());
+    let (pe, at) = pe_carrying(&elf);
+    let bin = GoBinary::load(pe, &Select::default()).expect("the payload reads");
+    assert_eq!(
+        bin.source,
+        Source::Embedded {
+            offset: at,
+            len: elf.len()
+        }
+    );
+    assert_eq!(program(&bin), want);
+}
+
+#[test]
+fn a_go_pe_with_a_go_overlay_reads_as_itself_until_the_overlay_is_picked() {
+    let (Some(pe), Some(elf)) = (
+        fixture("hello.windows-amd64.stripped.exe"),
+        fixture("hello.linux-amd64.stripped"),
+    ) else {
+        return;
+    };
+    let own = program(&GoBinary::parse(pe.clone()).unwrap());
+    let payload = program(&GoBinary::parse(elf.clone()).unwrap());
+    let mut file = pe.clone();
+    file.extend_from_slice(&elf);
+
+    let bin = GoBinary::load(file.clone(), &Select::default()).unwrap();
+    assert_eq!(
+        bin.source,
+        Source::File,
+        "the PE has Go metadata of its own"
+    );
+    assert_eq!(program(&bin), own);
+
+    let images = unstrip::gobin::embedded_images(&file);
+    assert_eq!(images.len(), 1, "{images:?}");
+    assert_eq!(images[0].offset, pe.len());
+    assert_eq!(images[0].len, elf.len());
+    assert_eq!(images[0].container, unstrip::gobin::Container::Elf);
+    assert_eq!(images[0].goos.as_deref(), Some("linux"));
+
+    let bin = GoBinary::load(file.clone(), &select(Some(1), None)).unwrap();
+    assert_eq!(program(&bin), payload);
+    let bin = GoBinary::load(file, &select(Some(0), None)).unwrap();
+    assert_eq!(program(&bin), own);
+}
+
+#[test]
+fn several_go_programs_are_listed_and_none_is_picked_without_a_choice() {
+    let (Some(first), Some(second)) = (
+        fixture("hello.linux-amd64.stripped"),
+        fixture("hello.windows-amd64.stripped.exe"),
+    ) else {
+        return;
+    };
+    let mut file = b"JUNK".repeat(64);
+    let first_at = file.len();
+    file.extend_from_slice(&first);
+    file.extend_from_slice(&[0u8; 0x100]);
+    let second_at = file.len();
+    file.extend_from_slice(&second);
+
+    let err = match GoBinary::load(file.clone(), &Select::default()) {
+        Err(err) => err,
+        Ok(bin) => panic!("one was picked: {:?}", bin.source),
+    };
+    let text = err.to_string();
+    let Error::SeveralGoImages { images } = err else {
+        panic!("{text}");
+    };
+    let offsets: Vec<usize> = images.iter().map(|i| i.offset).collect();
+    assert_eq!(offsets, [first_at, second_at]);
+    assert!(
+        text.contains(&format!(
+            "1 at file offset 0x{first_at:x} (linux/amd64), 2 at file offset 0x{second_at:x} \
+             (windows/amd64)"
+        )),
+        "{text}"
+    );
+    let why = unstrip::triage::diagnose(&file, &Error::SeveralGoImages { images }).unwrap();
+    assert_eq!(why.reason, unstrip::triage::Reason::EmbeddedGoImage);
+
+    let bin = GoBinary::load(file.clone(), &select(Some(2), None)).unwrap();
+    assert_eq!(bin.bytes, second);
+    let bin = GoBinary::load(file.clone(), &select(None, Some(first_at))).unwrap();
+    assert_eq!(bin.bytes, first);
+
+    for (bad, says) in [
+        (select(Some(3), None), "carries 2 Go programs"),
+        (
+            select(None, Some(first_at + 1)),
+            "no ELF, PE or Mach-O header",
+        ),
+        (select(Some(1), Some(first_at)), "give one"),
+    ] {
+        let err = match GoBinary::load(file.clone(), &bad) {
+            Err(err) => err.to_string(),
+            Ok(bin) => panic!("{bad:?} read {:?}", bin.source),
+        };
+        assert!(err.contains(says), "{bad:?}: {err}");
+    }
+}
+
+#[test]
+fn every_go_fixture_loads_as_the_file_itself() {
+    let Ok(dir) = std::fs::read_dir(testdata()) else {
+        return;
+    };
+    let mut seen = 0;
+    for entry in dir.flatten() {
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !(name.contains(".stripped") || name.contains(".unstripped") || name.ends_with(".exe")) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if GoBinary::parse(bytes.clone()).is_err() {
+            continue;
+        }
+        seen += 1;
+        let bin = GoBinary::load(bytes, &Select::default()).expect(&name);
+        assert_eq!(bin.source, Source::File, "{name}");
+    }
+    eprintln!("checked {seen} fixtures");
 }

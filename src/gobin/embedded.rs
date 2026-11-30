@@ -19,7 +19,7 @@
 
 use goblin::Object;
 
-use super::{parse_container, Arch, GoBinary};
+use super::{parse_container, Arch, Container, GoBinary, Source};
 use crate::error::Error;
 
 /// How many scanned pclntab candidates one parse examines before it gives up.
@@ -35,6 +35,14 @@ const MIN_CODE_SAMPLES: usize = 16;
 /// Container headers tried (parsed with goblin) while looking for the image that
 /// encloses an embedded pclntab, nearest first.
 const MAX_HEADER_PARSES: usize = 32;
+
+/// Container headers tried while listing the Go programs in a file. A file
+/// that carries other executables (an installer, a resource-heavy PE) has a
+/// header for each, and only some are Go.
+const MAX_LISTED_HEADERS: usize = 256;
+
+/// Go programs listed from one file at most.
+const MAX_IMAGES: usize = 64;
 
 pub(super) enum Verdict {
     /// A moduledata in the container references the table.
@@ -204,28 +212,38 @@ fn go_prologue(arch: Arch, code: &[u8]) -> Option<bool> {
     })
 }
 
-/// A Go program found inside a file, by its own container header.
+/// A Go program found inside a file by its own ELF, PE or Mach-O header.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Image {
-    pub(crate) offset: usize,
-    pub(crate) len: usize,
-    pub(crate) goos: Option<String>,
-    pub(crate) goarch: Option<String>,
+#[non_exhaustive]
+pub struct EmbeddedImage {
+    /// File offset of the program's header.
+    pub offset: usize,
+    /// Its length, the furthest byte its own headers claim, clamped to the
+    /// bytes present.
+    pub len: usize,
+    pub container: Container,
+    pub arch: Arch,
+    /// `GOOS` from the program's build info, or what its container says.
+    pub goos: Option<String>,
+    /// `GOARCH` from the program's build info, or its machine field.
+    pub goarch: Option<String>,
 }
 
-/// The first Go program in `bytes` that starts after offset 0 with its own
-/// ELF, PE or Mach-O header and reads as a Go binary on its own: the image
-/// in a file whose start is no container, such as one with bytes written in
-/// front of a Go program.
-pub(crate) fn find_image(bytes: &[u8]) -> Option<Image> {
+/// The Go programs in `bytes` that start after offset 0 with their own ELF,
+/// PE or Mach-O header and read as Go binaries on their own, in file order: a
+/// program with bytes written in front of it, a payload a dropper carries in
+/// the clear, an executable in another's resources or overlay. A program
+/// inside another listed program is listed too.
+pub fn embedded_images(bytes: &[u8]) -> Vec<EmbeddedImage> {
+    let mut images = Vec::new();
     let mut parses = 0usize;
     for start in 1..bytes.len() {
         if !looks_like_header(bytes, start) {
             continue;
         }
         parses += 1;
-        if parses > MAX_HEADER_PARSES {
-            return None;
+        if parses > MAX_LISTED_HEADERS || images.len() == MAX_IMAGES {
+            break;
         }
         let Some(len) = image_len(&bytes[start..]) else {
             continue;
@@ -234,14 +252,50 @@ pub(crate) fn find_image(bytes: &[u8]) -> Option<Image> {
             continue;
         };
         let (goos, goarch) = platform_of(&inner);
-        return Some(Image {
+        images.push(EmbeddedImage {
             offset: start,
             len,
+            container: inner.container,
+            arch: inner.arch,
             goos,
             goarch,
         });
     }
-    None
+    images
+}
+
+/// Read the Go program whose header starts at `offset`. See
+/// [`GoBinary::parse_embedded`].
+pub(super) fn parse_at(bytes: &[u8], offset: usize) -> crate::Result<GoBinary> {
+    if offset >= bytes.len() || !looks_like_header(bytes, offset) {
+        return Err(Error::Image(format!(
+            "no ELF, PE or Mach-O header starts at file offset 0x{offset:x}"
+        )));
+    }
+    let Some(len) = image_len(&bytes[offset..]) else {
+        return Err(Error::Image(format!(
+            "the header at file offset 0x{offset:x} does not parse"
+        )));
+    };
+    let mut bin = match parse_container(bytes[offset..offset + len].to_vec(), true) {
+        Ok(bin) => bin,
+        Err(err) => {
+            return Err(Error::Image(format!(
+                "the image at file offset 0x{offset:x} ({len} bytes) does not read as a Go                  program: {err}"
+            )))
+        }
+    };
+    bin.source = Source::Embedded { offset, len };
+    Ok(bin)
+}
+
+/// A Go program found inside a file, by its own container header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Image {
+    offset: usize,
+    len: usize,
+    goos: Option<String>,
+    goarch: Option<String>,
 }
 
 /// Find an ELF, PE, or Mach-O image inside `bytes` (not at offset 0, which is the
