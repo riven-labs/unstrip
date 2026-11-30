@@ -246,6 +246,8 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- COMPARISON.md is gone; docs/BENCHMARK.md has the measured numbers
+  against GoReSym and how to reproduce them.
 - Breaking for stored hashes: `--fingerprint` hashes what the program's
   own source fixes (scheme `portable-v1`): its main module and dependency
   modules, the names of its own functions, the shapes of its own named
@@ -313,7 +315,7 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 - `--degarble` is `--reflect-relabel`. It puts back only the names garble's
   reflection table holds, mostly types, struct fields and the methods
   reflection reaches; hashed function names of user code and libraries stay
-  hashed. `--help`, the README, USAGE and COMPARISON say so and point at
+  hashed. `--help`, the README and USAGE say so and point at
   relift for full degarbling. `--degarble` still works in this release,
   hidden from `--help`, and prints a one-line deprecation note on stderr.
 - `funcsig::Prototype::receiver` is a `funcsig::Receiver`: the receiver's
@@ -480,11 +482,7 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   and amd64 builds give: 24 of 24 fields, from none. `--format goresym`
   fills `Types` and `Interfaces` there.
 - README said string literals were read on every Go release; they are
-  proven from Go 1.7, and on Go 1.2 to 1.6 few are. COMPARISON gives the
-  measurements against GoReSym v3.4.1 (builds read, fields, build info,
-  literals, garble builds, speed and memory), says GoReSym's failure on
-  garble v0.18 is its failure on every Go 1.27 binary, and that it reads
-  only the func and unnamed types of Go 1.5 and 1.6 builds. USAGE says the
+  proven from Go 1.7, and on Go 1.2 to 1.6 few are. USAGE says the
   `--detect-garble` exit codes hold since 2.2.0.
 - An interface that holds another package's unexported method lost that
   package's qualifier when `types::TypeNames` rebuilt its name
@@ -587,7 +585,7 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   reflection, otherwise only when something else has the same signature).
   The README, USAGE and `types::Method::typ` say so, and
   `testdata/beacon` pins it.
-- The README, USAGE and COMPARISON say which functions get a signature:
+- The README and USAGE say which functions get a signature:
   methods from the binary's method tables, with no parameter names (`_0`,
   `_1`, ...), standard library functions from the `unstrip-stdlib` table
   with them, and free functions outside the standard library none. They

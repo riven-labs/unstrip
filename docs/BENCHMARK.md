@@ -69,8 +69,6 @@ From the review on `4f842a2`, on the same build matrix, with what the 2.2.0 fixe
 | Packed input (UPX, 21 files) | not read; says why and names the packer | not read |
 | File cut short at 97% and 99% | read | refused |
 
-[COMPARISON.md](../COMPARISON.md) has the type, literal and build info comparisons in detail, with redress and gore too.
-
 ## Reproducing the numbers
 
 1. Build the test program for each target with each Go release, stripped (`go build -ldflags='-s -w'`), as `testdata/build-fixtures.sh` builds the repository's fixtures. `go install golang.org/dl/go1.N.P@latest` and `go1.N.P download` give the older releases; Go 1.4 and older build only for their host.
