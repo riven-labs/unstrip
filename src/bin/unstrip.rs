@@ -27,6 +27,32 @@ struct Args {
     /// Path to the binary to analyze. Omit when using --install-plugin.
     binary: Option<PathBuf>,
 
+    // ----- Input -----
+    /// List the Go programs the input holds: the file itself and those it
+    /// carries with their own header, or a minidump's Go modules.
+    #[arg(long, help_heading = "Input")]
+    images: bool,
+
+    /// Read the Nth Go program --images lists; 0 is the file itself.
+    #[arg(long, value_name = "N", help_heading = "Input")]
+    image: Option<usize>,
+
+    /// Read the Go program whose ELF, PE or Mach-O header starts at this file
+    /// offset.
+    #[arg(long, value_name = "OFFSET", help_heading = "Input")]
+    offset: Option<String>,
+
+    /// Read the input as memory in its mapped layout, its first byte mapped
+    /// at this address; in a minidump, the module at it. Without it a memory
+    /// image's base is read from its moduledata.
+    #[arg(long, value_name = "ADDR", help_heading = "Input")]
+    base: Option<String>,
+
+    /// Write the bytes of the program read (one carried inside the file, or a
+    /// minidump module's mapped image) to PATH.
+    #[arg(long, value_name = "PATH", help_heading = "Input")]
+    carve: Option<PathBuf>,
+
     // ----- Analysis modes -----
     /// Go version, build ID, main module, platform, cgo, VCS stamp, garble
     /// verdict, then the container and sections. Says why when the file has
@@ -429,6 +455,8 @@ Examples
   unstrip <bin> --data-at 0x520180 --data-as ifaces --data-count 4
   unstrip <bin> --symbols-as elf -o named.bin
   unstrip <new> --diff <old> --port-symbols ghidra > port.py
+  unstrip <file> --images              Go programs inside a file or a minidump
+  unstrip <dump> --base 0x140000000    a module dumped from memory
 
 Analysis modes  --info --buildinfo --types --itabs --strings --caps
                 --fingerprint --goroutines --xrefs --xref --xref-readers
@@ -437,6 +465,7 @@ Analysis modes  --info --buildinfo --types --itabs --strings --caps
 Modifiers       --reflect-relabel --types-full --behavioral --show --from --to
                 --depth --strings-runs --strings-min --strings-max --own
 Rewrite         --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
+Input           --images --image N --offset OFF --base ADDR --carve PATH
 Integration     --install-plugin <ida|ghidra|binja>
                 --dispatch-resolver ghidra
                 --port-symbols <ida|ghidra|binja>
@@ -512,19 +541,80 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
 
-    let bin = match GoBinary::open(binary_path) {
+    let select = unstrip::gobin::Select {
+        image: args.image,
+        offset: match &args.offset {
+            Some(text) => Some(parse_number("--offset", text)? as usize),
+            None => None,
+        },
+        base: match &args.base {
+            Some(text) => Some(parse_number("--base", text)?),
+            None => None,
+        },
+    };
+    if args.images {
+        let bytes = std::fs::read(binary_path)?;
+        list_images(&mut out, args.format, &bytes)?;
+        out.flush()?;
+        return Ok(());
+    }
+    let bin = match GoBinary::open_with(binary_path, &select) {
         Ok(bin) => bin,
         Err(err) => {
             let bytes = std::fs::read(binary_path).unwrap_or_default();
             return Err(unreadable(&mut out, &args, &bytes, err));
         }
     };
+    if let Some(line) = unstrip::output::image_line(&bin.source) {
+        eprintln!("unstrip: reading {line}");
+    }
+    let _ = IMAGE.set(unstrip::output::image_json(&bin.source));
+
+    if let Some(path) = &args.carve {
+        let what = match &bin.source {
+            unstrip::gobin::Source::Embedded { offset, .. } => {
+                format!("the Go program at file offset 0x{offset:x}")
+            }
+            unstrip::gobin::Source::Mapped(mapped)
+                if mapped.module.is_some() || is_minidump(binary_path) =>
+            {
+                format!("the mapped image at 0x{:x}", mapped.base)
+            }
+            _ => {
+                return Err(
+                    "--carve writes a Go program carried inside a file or a module of a \
+                            minidump, and this input is read as the program itself (--images \
+                            lists what it holds)"
+                        .into(),
+                )
+            }
+        };
+        if same_file(path, binary_path) {
+            return Err("--carve would overwrite the input; give another path".into());
+        }
+        std::fs::write(path, &bin.bytes)?;
+        writeln!(
+            out,
+            "wrote {} bytes ({what}) to {}",
+            bin.bytes.len(),
+            path.display()
+        )?;
+        out.flush()?;
+        return Ok(());
+    }
     let pcln = match Pclntab::parse(&bin) {
         Ok(pcln) => pcln,
         Err(err) => return Err(unreadable(&mut out, &args, &bin.bytes, err)),
     };
 
     if let Some(target) = &args.symbols_as {
+        if bin.source != unstrip::gobin::Source::File {
+            return Err(
+                "--symbols-as rewrites the input file, and the program read is not the \
+                        file itself; write it out with --carve and rewrite that file"
+                    .into(),
+            );
+        }
         let asked = match target.as_str() {
             "elf" => unstrip::gobin::Container::Elf,
             "pe" => unstrip::gobin::Container::Pe,
@@ -1331,7 +1421,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(old_path) = &args.diff {
-        let old_bin = GoBinary::open(old_path)?;
+        let old_bin = GoBinary::open_with(old_path, &Default::default())?;
         let old_pcln = Pclntab::parse(&old_bin)?;
         let old_funcs = old_pcln.functions()?;
         let new_funcs = pcln.functions()?;
@@ -1933,17 +2023,28 @@ impl OwnFilter {
     }
 }
 
+/// The `image` object of every JSON document, set once the program is read:
+/// None when it is the input file itself.
+static IMAGE: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
+
+fn image_json() -> Option<&'static serde_json::Value> {
+    IMAGE.get().and_then(Option::as_ref)
+}
+
 /// Writes a JSON document whose body is an object: `schema_version` first,
 /// then the body's own fields.
 fn write_json<W: Write, T: serde::Serialize + ?Sized>(w: &mut W, body: &T) -> io::Result<()> {
     #[derive(serde::Serialize)]
     struct Document<'a, T: ?Sized> {
         schema_version: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image: Option<&'a serde_json::Value>,
         #[serde(flatten)]
         body: &'a T,
     }
     let document = Document {
         schema_version: unstrip::output::SCHEMA_VERSION,
+        image: image_json(),
         body,
     };
     serde_json::to_writer_pretty(&mut *w, &document)?;
@@ -1964,8 +2065,11 @@ fn write_json_list<W: Write, T: serde::Serialize + ?Sized>(
     impl<T: serde::Serialize + ?Sized> serde::Serialize for Document<'_, T> {
         fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
             use serde::ser::SerializeMap;
-            let mut map = s.serialize_map(Some(2))?;
+            let mut map = s.serialize_map(None)?;
             map.serialize_entry("schema_version", &unstrip::output::SCHEMA_VERSION)?;
+            if let Some(image) = image_json() {
+                map.serialize_entry("image", image)?;
+            }
             map.serialize_entry(self.key, self.body)?;
             map.end()
         }
@@ -2269,6 +2373,173 @@ fn export_abi(bin: &GoBinary, pcln: &Pclntab<'_>) -> export::Abi {
         },
         _ => export::Abi::Unknown,
     }
+}
+
+/// A number given to `flag`, hexadecimal with a `0x` prefix or decimal.
+fn parse_number(flag: &str, text: &str) -> Result<u64, Box<dyn std::error::Error>> {
+    let trimmed = text.trim();
+    let parsed = match trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => trimmed.parse(),
+    };
+    parsed
+        .map_err(|e| format!("{flag} takes a number such as 0x140000000, not {text:?}: {e}").into())
+}
+
+fn is_minidump(path: &std::path::Path) -> bool {
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok_and(|()| unstrip::gobin::minidump::is_minidump(&head))
+}
+
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// One row of `--images`.
+#[derive(serde::Serialize)]
+struct ImageRow {
+    index: usize,
+    /// `file` (the input itself), `embedded` or `module` (a minidump's).
+    kind: &'static str,
+    offset: Option<usize>,
+    base: Option<u64>,
+    len: u64,
+    module: Option<String>,
+    container: Option<&'static str>,
+    goos: Option<String>,
+    goarch: Option<String>,
+    go_version: Option<String>,
+    /// Whether the image reads as a Go program. False on row 0 when the file
+    /// has no Go metadata of its own.
+    go: bool,
+}
+
+fn image_row(index: usize, kind: &'static str, bin: Option<&GoBinary>) -> ImageRow {
+    let triage = bin.and_then(|bin| {
+        let pcln = Pclntab::parse(bin).ok()?;
+        let funcs = pcln.functions().unwrap_or_default();
+        Some(unstrip::triage::triage(bin, &pcln, &funcs))
+    });
+    ImageRow {
+        index,
+        kind,
+        offset: None,
+        base: None,
+        len: bin.map_or(0, |bin| bin.bytes.len() as u64),
+        module: None,
+        container: bin.map(|bin| bin.container.as_str()),
+        goos: triage.as_ref().and_then(|t| t.goos.clone()),
+        goarch: triage.as_ref().and_then(|t| t.goarch.clone()),
+        go_version: triage.as_ref().and_then(|t| t.go_version.clone()),
+        go: triage.is_some(),
+    }
+}
+
+/// `--images`: the file itself and the Go programs it carries, or a
+/// minidump's modules that hold a Go program.
+fn list_images<W: Write>(
+    out: &mut W,
+    format: OutFormat,
+    bytes: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    let minidump = unstrip::gobin::minidump::is_minidump(bytes);
+    if minidump {
+        let dump = unstrip::gobin::minidump::Minidump::parse(bytes)?;
+        for module in dump.go_modules() {
+            let bin = dump.read_module(module).ok();
+            let mut row = image_row(rows.len() + 1, "module", bin.as_ref());
+            row.base = Some(module.base);
+            row.len = module.size;
+            row.module = Some(module.name.clone());
+            rows.push(row);
+        }
+    } else {
+        let own = GoBinary::parse(bytes.to_vec()).ok();
+        let mut row = image_row(0, "file", own.as_ref());
+        row.offset = Some(0);
+        row.len = bytes.len() as u64;
+        rows.push(row);
+        for image in unstrip::gobin::embedded_images(bytes) {
+            let bin = GoBinary::parse_embedded(bytes, image.offset).ok();
+            let mut row = image_row(rows.len(), "embedded", bin.as_ref());
+            row.offset = Some(image.offset);
+            row.len = image.len as u64;
+            rows.push(row);
+        }
+    }
+    match format {
+        OutFormat::Json => write_json_list(out, "images", &rows)?,
+        OutFormat::Text => {
+            let platform = |row: &ImageRow| match (&row.goos, &row.goarch) {
+                (Some(goos), Some(goarch)) => format!("{goos}/{goarch}"),
+                (None, Some(goarch)) => format!("?/{goarch}"),
+                _ => "?".to_string(),
+            };
+            match minidump {
+                true => writeln!(
+                    out,
+                    "{:<5}  {:<18}  {:>10}  {:<14}  {:<10}  module",
+                    "image", "base", "size", "platform", "go"
+                )?,
+                false => writeln!(
+                    out,
+                    "{:<5}  {:<10}  {:>10}  {:<9}  {:<14}  go",
+                    "image", "offset", "length", "container", "platform"
+                )?,
+            }
+            for row in &rows {
+                let version = row.go_version.as_deref().unwrap_or("?");
+                match (minidump, row.go) {
+                    (true, _) => writeln!(
+                        out,
+                        "{:<5}  0x{:016x}  {:>10}  {:<14}  {:<10}  {}",
+                        row.index,
+                        row.base.unwrap_or(0),
+                        row.len,
+                        platform(row),
+                        version,
+                        row.module.as_deref().unwrap_or("")
+                    )?,
+                    (false, true) => writeln!(
+                        out,
+                        "{:<5}  0x{:<8x}  {:>10}  {:<9}  {:<14}  {version}{}",
+                        row.index,
+                        row.offset.unwrap_or(0),
+                        row.len,
+                        row.container.unwrap_or("?"),
+                        platform(row),
+                        if row.kind == "file" {
+                            "  (the file itself)"
+                        } else {
+                            ""
+                        }
+                    )?,
+                    (false, false) => writeln!(
+                        out,
+                        "{:<5}  0x{:<8x}  {:>10}  {}",
+                        row.index,
+                        row.offset.unwrap_or(0),
+                        row.len,
+                        match row.kind {
+                            "file" => "(the file itself: no Go metadata of its own)",
+                            _ => "(its Go metadata does not read)",
+                        }
+                    )?,
+                }
+            }
+        }
+        f => return Err(format!("--images does not support --format {f:?}").into()),
+    }
+    Ok(())
 }
 
 fn parse_pc(s: &str) -> Result<u64, Box<dyn std::error::Error>> {

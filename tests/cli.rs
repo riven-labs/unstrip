@@ -279,3 +279,102 @@ fn own_keeps_the_main_module_and_says_what_it_cannot_place() {
         assert!(!out.status.success(), "--own does not apply to --itabs");
     }
 }
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// `name` with bytes written in front of it, in a file of its own.
+fn junk_prefixed(name: &str) -> Option<(PathBuf, Vec<u8>, usize)> {
+    let program = std::fs::read(fixture(name)?).unwrap();
+    let mut bytes = b"\0JUNKDATA".repeat(100);
+    let offset = bytes.len();
+    bytes.extend_from_slice(&program);
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.junk"));
+    std::fs::write(&path, &bytes).unwrap();
+    Some((path, program, offset))
+}
+
+#[test]
+fn a_carried_program_is_read_listed_and_carved_with_its_offset_named() {
+    let Some((path, program, offset)) = junk_prefixed("hello.linux-amd64.stripped") else {
+        return;
+    };
+    let file = path.to_str().unwrap();
+
+    let out = unstrip(&[file, "--images"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("no Go metadata of its own"), "{text}");
+    let row = text.lines().find(|l| l.starts_with('1')).expect("row 1");
+    assert!(row.contains(&format!("0x{offset:x}")), "{row}");
+    assert!(row.contains("linux/amd64"), "{row}");
+
+    let json: serde_json::Value =
+        serde_json::from_slice(&unstrip(&[file, "--images", "-f", "json"]).stdout).unwrap();
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["images"][1]["offset"], offset);
+    assert_eq!(json["images"][1]["len"], program.len());
+    assert_eq!(json["images"][0]["go"], false);
+
+    // Every mode names the image on stderr, and a JSON document carries it.
+    let out = unstrip(&[file, "-f", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(&format!("file offset 0x{offset:x}")),
+        "{}",
+        stderr(&out)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["image"]["kind"], "embedded");
+    assert_eq!(json["image"]["offset"], offset);
+    let json: serde_json::Value =
+        serde_json::from_slice(&unstrip(&[file, "--types", "-f", "json"]).stdout).unwrap();
+    assert_eq!(json["image"]["offset"], offset);
+    let info = stdout(&unstrip(&[file, "--info"]));
+    assert!(
+        info.contains(&format!(
+            "image:         the Go program at file offset 0x{offset:x}"
+        )),
+        "{info}"
+    );
+
+    let carved = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("carved.bin");
+    let out = unstrip(&[file, "--carve", carved.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(std::fs::read(&carved).unwrap(), program);
+
+    // Rewriting needs the program as a file of its own.
+    let out = unstrip(&[file, "--symbols-as", "elf", "-o", carved.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--carve"), "{}", stderr(&out));
+    // A plain Go binary has nothing to carve.
+    let plain = fixture("hello.linux-amd64.stripped").unwrap();
+    let out = unstrip(&[plain.to_str().unwrap(), "--carve", carved.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--images"), "{}", stderr(&out));
+}
+
+#[test]
+fn base_reads_a_mapped_image_and_bad_numbers_are_refused() {
+    let Some(path) = fixture("hello.linux-amd64.stripped") else {
+        return;
+    };
+    let file = path.to_str().unwrap();
+    // A Go ELF from Go's own linker has the same layout mapped as on disk.
+    let out = unstrip(&[file, "--base", "0x400000", "--info", "-f", "json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["image"]["kind"], "memory");
+    assert_eq!(json["image"]["base"], 0x400000);
+    assert_eq!(json["image"]["base_from"], "given");
+    assert_eq!(json["image"]["headers"], "ELF");
+
+    let out = unstrip(&[file, "--base", "nope"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--base takes a number"),
+        "{}",
+        stderr(&out)
+    );
+}
