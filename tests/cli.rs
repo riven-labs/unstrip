@@ -205,3 +205,76 @@ fn every_json_document_carries_the_schema_version() {
     assert_eq!(document["reason"], "not_a_container");
     std::fs::remove_file(&junk).unwrap();
 }
+
+#[test]
+fn own_keeps_the_main_module_and_says_what_it_cannot_place() {
+    if let Some(path) = fixture("depsdemo.linux-amd64.stripped") {
+        let path = path.to_str().unwrap();
+        let out = unstrip(&[path, "--own", "--no-signatures"]);
+        let names: Vec<String> = stdout(&out)
+            .lines()
+            .map(|l| l.split_whitespace().nth(2).unwrap().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["main.main"],
+            "cobra is a dependency, not the program"
+        );
+    }
+    if let Some(path) = fixture("beacon.linux-amd64.stripped") {
+        let path = path.to_str().unwrap();
+        let out = unstrip(&[path, "--own", "--format", "json"]);
+        let listing: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        let names: Vec<&str> = listing["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"main.(*Beacon).Run"), "{names:?}");
+        assert!(names.iter().all(|n| n.starts_with("main.")), "{names:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "",
+            "a module build places everything"
+        );
+
+        let types = stdout(&unstrip(&[path, "--types", "--own"]));
+        assert!(types.contains("  main.Beacon\n"), "{types}");
+        assert!(types.contains("*main.Beacon"), "{types}");
+        assert!(
+            types
+                .lines()
+                .filter(|l| l.starts_with("0x"))
+                .all(|l| l.contains("main.")),
+            "every type kept is built from main's: {types}"
+        );
+
+        let literals = stdout(&unstrip(&[path, "--strings", "--own"]));
+        let uses: Vec<&str> = literals
+            .lines()
+            .filter(|l| l.starts_with("    0x") && !l.ends_with("static header"))
+            .collect();
+        assert!(!uses.is_empty());
+        assert!(
+            literals.split("\n0x").all(|lit| lit.contains("  main.")),
+            "each literal kept has a use in main: {literals}"
+        );
+    }
+    if let Some(path) = fixture("beacon.garbled.linux-amd64.stripped") {
+        let out = unstrip(&[path.to_str().unwrap(), "--own"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("whose origin cannot be decided: the binary looks garbled"),
+            "{stderr}"
+        );
+        assert!(
+            stdout(&out).lines().all(|l| l.contains(" main.")),
+            "only package main is known"
+        );
+    }
+    if let Some(path) = fixture("beacon.linux-amd64.stripped") {
+        let out = unstrip(&[path.to_str().unwrap(), "--own", "--itabs"]);
+        assert!(!out.status.success(), "--own does not apply to --itabs");
+    }
+}

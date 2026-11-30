@@ -196,6 +196,22 @@ impl Binary {
         res.map(GarbleAssessment::new).map_err(to_py_err)
     }
 
+    /// Where the code of `symbol` (a function or method name) comes from, by
+    /// the build info: `own` (package main and the main module), `dependency`,
+    /// `stdlib`, `generated` (compiler and linker symbols) or `undecided`
+    /// (a package the build info does not place, such as a garbled path).
+    fn origin(&self, symbol: &str) -> &'static str {
+        let buildinfo = unstrip::BuildInfo::parse(&self.bin).ok();
+        let index = unstrip::origin::OriginIndex::new(buildinfo.as_ref());
+        match index.of_symbol(symbol) {
+            unstrip::origin::Origin::Own => "own",
+            unstrip::origin::Origin::Dependency => "dependency",
+            unstrip::origin::Origin::Stdlib => "stdlib",
+            unstrip::origin::Origin::Generated => "generated",
+            _ => "undecided",
+        }
+    }
+
     /// garble's table of obfuscated names to the original ones reflection
     /// needs, sorted by obfuscated name. Empty when the binary carries none.
     fn reflect_names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

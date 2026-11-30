@@ -100,6 +100,15 @@ class Binary:
         """Whether the binary was obfuscated with garble, and the signals that
         decided it."""
 
+    def origin(
+        self, symbol: str
+    ) -> _Literal["own", "dependency", "stdlib", "generated", "undecided"]:
+        """Where the code of `symbol` (a function or method name) comes from,
+        by the build info: `own` (package main and the main module),
+        `dependency`, `stdlib`, `generated` (compiler and linker symbols) or
+        `undecided` (a package the build info does not place, such as a
+        garbled path)."""
+
     def reflect_names(self) -> dict[str, str]:
         """garble's table of obfuscated names to the original ones reflection
         needs, sorted by obfuscated name. Empty when the binary carries none."""

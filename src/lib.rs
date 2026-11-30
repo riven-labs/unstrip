@@ -18,6 +18,7 @@ pub mod inline;
 pub mod itabs;
 pub mod itabsig;
 pub mod moduledata;
+pub mod origin;
 pub mod output;
 pub mod pclntab;
 pub mod plugin;

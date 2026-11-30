@@ -89,6 +89,8 @@ for literal in binary.strings():
 Literal(addr=0x71b0d9, length=20, text='http://127.0.0.1:9/c', origin='literal', uses=[LiteralUse(pc=0x633b7b, function='main.main', function_entry=0x633a80, site='store')], headers=[])
 ```
 
+`origin(name)` says where a function's code comes from, by the build info, as `--own` decides it: `own` (package main and the main module), `dependency`, `stdlib`, `generated` or `undecided` (a package the build info does not place, such as a garbled path). `[f for f in binary.functions() if binary.origin(f.name) == "own"]` is the program's own code.
+
 `garble()` gives the garble verdict and the signals behind it, `reflect_names()` the table of hashed names to the original ones that garble keeps for reflection, and `unstrip.diff(old, new)` pairs the functions of two builds, two garble seeds of one program included:
 
 ```python

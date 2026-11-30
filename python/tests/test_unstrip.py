@@ -220,3 +220,12 @@ def test_results_are_frozen_values_with_a_readable_repr():
         main.name = "other"
     assert repr(main).startswith(f"Function(name='main.main', entry={main.entry:#x}, ")
     assert unstrip.__version__.count(".") == 2
+
+
+def test_origin_places_a_symbol_by_the_build_info():
+    binary = fixture(DEPSDEMO)
+    assert binary.origin("main.main") == "own"
+    assert binary.origin("github.com/spf13/cobra.(*Command).Execute") == "dependency"
+    assert binary.origin("fmt.Println") == "stdlib"
+    assert binary.origin("type:.eq.main.T") == "generated"
+    assert binary.origin("iz6vkWmjF.F") == "undecided"

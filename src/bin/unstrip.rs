@@ -226,6 +226,14 @@ struct Args {
     #[arg(long, help_heading = "Output")]
     no_signatures: bool,
 
+    /// Keep only the program's own code: the main package and the main
+    /// module's packages, as the build info places them. Applies to the
+    /// function listing, --types, --strings and --format c. What the build
+    /// info cannot place (no module list, garbled paths) is left out and
+    /// counted on stderr.
+    #[arg(long, help_heading = "Output")]
+    own: bool,
+
     // ----- Rewrite the binary -----
     /// Write a new binary with a populated symbol table, in the input's own
     /// format (ELF or PE; a different name gets a note on stderr).
@@ -426,7 +434,7 @@ Analysis modes  --info --buildinfo --types --itabs --strings --capabilities
                 --xref-writers --data-at --addr --addr-file --diff
                 --detect-garble --reflect-names
 Modifiers       --reflect-relabel --types-full --behavioral --show --from --to
-                --depth --strings-runs --strings-min --strings-max
+                --depth --strings-runs --strings-min --strings-max --own
 Rewrite         --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
 Integration     --install-plugin <ida|ghidra|binja>
                 --dispatch-resolver ghidra
@@ -608,6 +616,27 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     ];
     let mode = modes.iter().find(|(_, set)| *set).map(|(flag, _)| *flag);
 
+    // --own keeps the program's own code where a mode lists code or types.
+    let own = match args.own {
+        false => None,
+        true => {
+            let kept = [None, Some("--types")];
+            let applies = kept.contains(&mode) && args.format != OutFormat::Goresym;
+            if !applies {
+                let flag = mode.unwrap_or("--format goresym");
+                return Err(format!(
+                    "--own applies to the function listing, --types, --strings and --format c, \
+                     not {flag}"
+                )
+                .into());
+            }
+            Some(OwnFilter {
+                index: unstrip::origin::OriginIndex::new(BuildInfo::parse(&bin).ok().as_ref()),
+                garbled: !pcln.magic_is_official(),
+            })
+        }
+    };
+
     if args.format == OutFormat::C {
         if let Some(flag) = mode.or(args.strings.then_some("--strings")) {
             return Err(format!(
@@ -628,9 +657,11 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let names = types::TypeNames::new(&all);
+        let own_types = own.as_ref().map(|own| own.own_types(&all));
         let declare: Vec<u64> = all
             .iter()
             .filter(|t| matches!(t.kind_data, types::KindData::Struct { .. }))
+            .filter(|t| own_types.as_ref().is_none_or(|own| own.contains(&t.addr)))
             .filter(|t| match &args.filter {
                 Some(needle) => t.name.contains(needle) || names.name(t.addr).contains(needle),
                 None => true,
@@ -1119,6 +1150,11 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.strings && args.strings_runs {
+        if own.is_some() {
+            return Err(
+                "--own needs literals with the code that uses them, not --strings-runs".into(),
+            );
+        }
         let opts = unstrip::strings::Options {
             min_len: args.strings_min.unwrap_or(8),
             max: args.strings_max,
@@ -1166,6 +1202,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             };
             l.len >= min_len && wanted
         });
+        if let Some(own) = &own {
+            own.retain_literals(&mut report.literals);
+        }
         if let Some(cap) = args.strings_max {
             report.literals.truncate(cap);
         }
@@ -1631,13 +1670,15 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         let names = types::TypeNames::new(&all);
-        let shown: Vec<&types::Type> = match &args.filter {
-            Some(needle) => all
-                .iter()
-                .filter(|t| t.name.contains(needle) || names.name(t.addr).contains(needle))
-                .collect(),
-            None => all.iter().collect(),
-        };
+        let own_types = own.as_ref().map(|own| own.own_types(&all));
+        let shown: Vec<&types::Type> = all
+            .iter()
+            .filter(|t| match &args.filter {
+                Some(needle) => t.name.contains(needle) || names.name(t.addr).contains(needle),
+                None => true,
+            })
+            .filter(|t| own_types.as_ref().is_none_or(|own| own.contains(&t.addr)))
+            .collect();
         match args.format {
             OutFormat::Json => {
                 write_json_list(&mut out, "types", &shown)?;
@@ -1748,6 +1789,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     functions.retain(|f| {
         args.show.keeps(wrappers.contains(&f.address)) || itab_thunks.contains(&f.address)
     });
+    if let Some(own) = &own {
+        own.retain_functions(&mut functions);
+    }
 
     match args.format {
         OutFormat::Ida | OutFormat::Ghidra | OutFormat::Binja => {
@@ -1790,6 +1834,93 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     out.flush()?;
     Ok(())
+}
+
+/// `--own`: the program's own code, by the build info.
+struct OwnFilter {
+    index: unstrip::origin::OriginIndex,
+    garbled: bool,
+}
+
+impl OwnFilter {
+    /// Says on stderr how many `what` were left out because the build info
+    /// does not place them, and why.
+    fn note_undecided(&self, undecided: usize, what: &str) {
+        if undecided == 0 {
+            return;
+        }
+        let why = match (self.garbled, self.index.basis()) {
+            (true, _) => {
+                "the binary looks garbled, and a hashed package path can be the program's or a \
+                 dependency's"
+            }
+            (false, unstrip::origin::Basis::MainPackageOnly) => {
+                "the build info names no main module, so only package main is known to be the \
+                 program's own"
+            }
+            _ => "their packages are under no module the build info lists",
+        };
+        eprintln!(
+            "unstrip: --own left out {undecided} {what} whose origin cannot be decided: {why}"
+        );
+    }
+
+    /// The entries of the types that are the program's own; stderr counts the
+    /// undecided ones.
+    fn own_types(&self, all: &[types::Type]) -> std::collections::HashSet<u64> {
+        let by_addr: std::collections::HashMap<u64, &types::Type> =
+            all.iter().map(|t| (t.addr, t)).collect();
+        let mut own = std::collections::HashSet::new();
+        let mut undecided = 0usize;
+        for t in all {
+            match self.index.of_type(t, &by_addr) {
+                unstrip::origin::Origin::Own => {
+                    own.insert(t.addr);
+                }
+                unstrip::origin::Origin::Undecided => undecided += 1,
+                _ => (),
+            }
+        }
+        self.note_undecided(undecided, "types");
+        own
+    }
+
+    /// Keeps the functions that are the program's own; stderr counts the
+    /// undecided ones.
+    fn retain_functions(&self, functions: &mut Vec<unstrip::Function>) {
+        let mut undecided = 0usize;
+        functions.retain(|f| match self.index.of_symbol(&f.name) {
+            unstrip::origin::Origin::Own => true,
+            unstrip::origin::Origin::Undecided => {
+                undecided += 1;
+                false
+            }
+            _ => false,
+        });
+        self.note_undecided(undecided, "functions");
+    }
+
+    /// Keeps the literals a function of the program's own uses; stderr counts
+    /// those used only by functions whose origin is undecided.
+    fn retain_literals(&self, literals: &mut Vec<unstrip::strings::Literal>) {
+        let mut undecided = 0usize;
+        literals.retain(|l| {
+            let origins: Vec<unstrip::origin::Origin> = l
+                .uses
+                .iter()
+                .filter_map(|u| u.function.as_deref())
+                .map(|name| self.index.of_symbol(name))
+                .collect();
+            if origins.contains(&unstrip::origin::Origin::Own) {
+                return true;
+            }
+            if origins.contains(&unstrip::origin::Origin::Undecided) {
+                undecided += 1;
+            }
+            false
+        });
+        self.note_undecided(undecided, "literals");
+    }
 }
 
 /// Writes a JSON document whose body is an object: `schema_version` first,

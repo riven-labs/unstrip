@@ -151,6 +151,7 @@ Inside unstrip, `funcsig::with_sources` merges the reflection and table signatur
 | `--format goresym` | `goresym::document` |
 | `--capabilities` | `capabilities::compute` |
 | `--fingerprint` | `fingerprint::compute`, `fingerprint::compute_behavioral` |
+| `--own` | `origin::OriginIndex` (`of_symbol`, `of_package`, `of_type`), `origin::package_of`, `origin::is_std_package` |
 | `--goroutines` | `goroutines::find_spawns`; `goroutines::closures` and `goroutines::closure_parent` give each closure and `go`/`defer` wrapper with the function it is written in |
 | `--xrefs`, `--xref` | `xrefs::find_calls`, `callsites::find` |
 | `--xref-readers`, `--xref-writers`, itab reachability | `dataxref::code_references`, `dataxref::referenced_itabs` |

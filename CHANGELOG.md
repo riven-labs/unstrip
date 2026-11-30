@@ -9,6 +9,16 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- `--own` keeps only the program's own code in the function listing,
+  `--types`, `--strings` and `--format c`: package `main` and the main
+  module's packages, as the build info places them, apart from dependency
+  modules, the standard library and compiler symbols. What the build info
+  cannot place (no main module, garbled package paths) is left out and
+  counted on stderr with the reason; nothing is guessed from a path's shape.
+  On `testdata/beacon` the listing goes from 5,937 functions to 13. Library:
+  `origin::OriginIndex`, `origin::Origin`, `origin::package_of`,
+  `origin::is_std_package` (GoReSym's user and standard split in `--format
+  goresym` uses the same list). Python: `Binary.origin(name)`.
 - `--format c` prints the binary's struct types as a C11 header: each
   struct packed, Go's padding spelled out, so every field sits at the
   offset its type descriptor records, with `_Static_assert` checks of every

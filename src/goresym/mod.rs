@@ -15,6 +15,7 @@ use crate::buildinfo::BuildInfo;
 use crate::gobin::GoBinary;
 use crate::itabs;
 use crate::moduledata::{ModuleData, SliceHeader};
+use crate::origin::is_std_package;
 use crate::pclntab::{Function, Pclntab, MAGIC_1_16, MAGIC_1_18, MAGIC_1_2, MAGIC_1_20};
 use crate::types::{self, KindData, KindName, Type, TypeNames};
 
@@ -564,72 +565,6 @@ fn package_name(name: &str, table_version: &str) -> String {
         Some(dot) => name[..path_end + dot].to_string(),
         None => String::new(),
     }
-}
-
-/// Whether a package belongs to the Go distribution: its first path element
-/// is one of the standard library's top-level directories. A symbol with no
-/// package (compiler-generated) counts as standard, as in GoReSym. A garbled
-/// package name matches none, so it is a user package, as in GoReSym.
-fn is_std_package(package: &str) -> bool {
-    // The top-level directories of `$GOROOT/src` that hold packages, Go 1.2
-    // to 1.27. `vendor` holds the copies of golang.org/x the library uses.
-    const STD_ROOTS: &[&str] = &[
-        "archive",
-        "bufio",
-        "bytes",
-        "cmp",
-        "compress",
-        "container",
-        "context",
-        "crypto",
-        "database",
-        "debug",
-        "embed",
-        "encoding",
-        "errors",
-        "expvar",
-        "flag",
-        "fmt",
-        "go",
-        "hash",
-        "html",
-        "image",
-        "index",
-        "internal",
-        "io",
-        "iter",
-        "log",
-        "maps",
-        "math",
-        "mime",
-        "net",
-        "os",
-        "path",
-        "plugin",
-        "reflect",
-        "regexp",
-        "runtime",
-        "slices",
-        "sort",
-        "strconv",
-        "strings",
-        "structs",
-        "sync",
-        "syscall",
-        "testing",
-        "text",
-        "time",
-        "unicode",
-        "unique",
-        "unsafe",
-        "vendor",
-        "weak",
-    ];
-    if package.is_empty() {
-        return true;
-    }
-    let first = package.split('/').next().unwrap_or(package);
-    STD_ROOTS.contains(&first)
 }
 
 fn build_info_entry(info: &BuildInfo) -> BuildInfoEntry {
