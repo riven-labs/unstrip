@@ -10,6 +10,37 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 ### Added
 
 - `--caps` is a shorter name for `--capabilities`, which still works.
+- Go programs that are not a clean file on disk are read. A program
+  inside another file with its own ELF, PE or Mach-O header (bytes written
+  in front of it, a payload a dropper carries in the clear, a resource or
+  an overlay) is read in place when the file has no Go metadata of its own
+  and carries exactly one; with several, the run stops and lists them.
+  A module dumped from memory reads in its mapped layout, with its PE or
+  ELF headers or with them zeroed: the base comes from the moduledata's
+  pointer to the pclntab, so it holds after ASLR, and without headers the
+  section map comes from the moduledata. A Windows minidump's Go module
+  reads at the base its module list records (the format is read by hand:
+  header, stream directory, module list, Memory and Memory64 lists).
+  Every address printed is the runtime address. New flags: `--images`
+  lists what the input holds, `--image N` and `--offset OFF` pick a
+  program, `--base ADDR` reads the input as memory mapped there, `--carve
+  PATH` writes the program read to a file. Every mode names the image it
+  read on stderr, `--info` in an `image:` line, and every JSON document in
+  an `image` object (a new field: `schema_version` stays 1); `--images
+  --format json` lists them under `images`. `--symbols-as` refuses a
+  program that is not the file itself. Checked on 54 memory images built
+  from the fixtures by a test helper that maps each section and applies
+  the relocations (ELF, PE and Mach-O; amd64, arm64 and 386; Go 1.8 to
+  1.27; moved by ASLR or not; headers zeroed or not; in minidumps):
+  functions, types, itabs and build info equal the file's, each address
+  moved by the base. Library: `GoBinary::load`, `GoBinary::open_with`,
+  `GoBinary::parse_embedded`, `GoBinary::parse_mapped`, `GoBinary::source`
+  (`gobin::Source`, `Mapped`, `BaseSource`), `gobin::Select`,
+  `gobin::embedded_images`, `gobin::EmbeddedImage`,
+  `gobin::minidump::Minidump`, `Error::SeveralGoImages`, `Error::Image`,
+  `Error::Mapped`, `triage::Reason::Image`, `output::image_json`,
+  `output::image_line`. Python: `open` and `parse` take `image`, `offset`
+  and `base`; `Binary.image`.
 - docs/BENCHMARK.md: unstrip against GoReSym v3.4.1 on the same binaries,
   with how to reproduce it and a guide to moving a GoReSym pipeline to
   `--format goresym` with the field mapping. Timed again on this tree over
@@ -413,12 +444,11 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 ### Fixed
 
 - A Go program with bytes written in front of it was reported as "not an
-  ELF, PE or Mach-O file". When the file's start is no container, or its
-  header does not parse, the bytes are searched for a Go program with its
-  own header, and the reason (`embedded_go_image`) gives its offset, length
-  and platform: "a Go program (linux/amd64) starts at file offset 0x384 and
-  runs 1802402 bytes; carve those bytes out to read it". It is not read in
-  place yet.
+  ELF, PE or Mach-O file". It is now read in place (see Added). Where it
+  cannot be, the reason (`embedded_go_image`) gives its offset, length and
+  platform: "a Go program (linux/amd64) starts at file offset 0x384 and
+  runs 1802402 bytes; read it with --offset 0x384, or write it out with
+  --carve".
 - `--symbols-as elf` on a PE file, or `pe` on an ELF file, refused the run.
   The symbol table is written in the format the input has, with a note on
   stderr. `macho` is accepted as a name and refused with the reason: there

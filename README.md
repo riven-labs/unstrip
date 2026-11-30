@@ -96,6 +96,7 @@ $ unstrip featureset --format ghidra > apply.py
 | The program's own code apart from its dependencies | `--own` | by module 1.13 to 1.27; package `main` on all | any |
 | Struct types as a C header | `--format c` | 1.7 to 1.27 | any |
 | A hash of the program's own source, equal across architectures | `--fingerprint` | 1.2 to 1.27 | any |
+| Go programs inside a file, memory dumps, minidumps | `--images`, `--image`, `--base`, `--carve` | 1.2 to 1.27 in a file; 1.7 to 1.27 in memory, whose base and map come from the moduledata | any |
 
 "Any" means the table is read whatever the architecture; the integration tests cover amd64, arm64 and 386, and the function tables also read on 32-bit arm and s390x builds. [docs/USAGE.md](./docs/USAGE.md) says for each mode what it was checked against: `reflect` for types, the runtime and DWARF for inlined frames, DWARF for the standard library signatures, the compiler's own output for string literals, and `go tool objdump` for the code scanners.
 
@@ -169,7 +170,8 @@ Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, b
 - The inline tree, defer records, stack objects and pointer maps of Go 1.2 to 1.15 binaries use older layouts that are not read yet.
 - The code scanners decode amd64, arm64 and 386, not 32-bit arm or other architectures.
 - `--symbols-as` writes little-endian ELF64 and PE, not ELF32, big-endian ELF or Mach-O.
-- A Go program carried inside another file (a dropper's payload, an installer) is reported with its offset, not read in place; see [docs/LIBRARY.md](./docs/LIBRARY.md#open-a-binary).
+- A Go program carried inside another file with its own header (bytes in front of it, a dropper's payload in the clear, a resource or overlay) is read in place, and `--carve` writes it out. One packed or encrypted inside the file is not: unstrip unpacks nothing.
+- A module dumped from memory reads in its mapped layout, with its headers or without, at the base its moduledata gives, and so does a Go module in a Windows minidump; see [Input](./docs/USAGE.md#input).
 - garble: unstrip detects it and reads the tables garble leaves intact, but does not reverse its hashed names beyond what garble's reflection table keeps (`--reflect-relabel`).
 - unstrip gives names, not code. It is not a decompiler, and not a tool for stripped binaries in other languages (for ELF in general, see `eu-unstrip` from elfutils).
 

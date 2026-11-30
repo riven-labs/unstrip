@@ -35,7 +35,31 @@ println!("{} types, {} itabs", types.len(), itabs.len());
 
 `GoBinary::parse` takes the bytes instead of a path. `with_gofunc` hands the pclntab the moduledata's `gofunc` address, which the funcdata readers (the inline tree among them) need on Go 1.18 and later. `ModuleData::locate_all` follows `runtime.firstmoduledata.next` for every module in the chain; on disk a binary almost always has one. On `testdata/beacon` the last line prints `2921 types, 276 itabs`.
 
-When a file is a dropper, installer or other container whose only pclntab belongs to a Go program carried as data, parsing fails with `Error::EmbeddedGoImage`, which gives the carried program's file offset, its length when its header is intact, and its GOOS/GOARCH. Parse that byte range to read it. A file with no container at offset 0, such as a Go program with bytes written in front of it, fails to parse with the container error; `triage::diagnose` then finds the program by its own header and gives its offset and length in `detail`, with the reason `EmbeddedGoImage`.
+`GoBinary::parse` reads the bytes as the container they are. When a file is a dropper, installer or other container whose only pclntab belongs to a Go program carried as data, it fails with `Error::EmbeddedGoImage`, which gives the carried program's file offset, its length when its header is intact, and its GOOS/GOARCH; a file with no container at offset 0, such as a Go program with bytes written in front of it, fails with the container error.
+
+## Programs inside a file, and memory images
+
+`GoBinary::load` and `GoBinary::open_with` read what the command line reads (see [Input](./USAGE.md#input)): a Go program the file carries with its own header, a module dumped from memory, a minidump's Go module. `Select` picks one; its default reads the one the input holds.
+
+```rust
+use unstrip::gobin::{GoBinary, Select, Source};
+
+let bin = GoBinary::open_with("dropper.bin", &Select::default())?;
+match &bin.source {
+    Source::File => println!("the file itself"),
+    Source::Embedded { offset, len } => println!("{len} bytes at file offset {offset:#x}"),
+    Source::Mapped(mapped) => println!("memory mapped at {:#x}", mapped.base),
+    _ => {}
+}
+
+// The second Go program the file carries, and a dump mapped at a known base.
+let second = GoBinary::open_with("installer.bin", &Select { image: Some(2), ..Default::default() })?;
+let dumped = GoBinary::parse_mapped(std::fs::read("module.mem")?, Some(0x7ff6_1234_0000))?;
+```
+
+`gobin::embedded_images` lists the programs a file carries (`EmbeddedImage`: offset, length, container, architecture, GOOS and GOARCH), and `GoBinary::parse_embedded` reads the one at a file offset. A file with no Go metadata of its own that carries several fails `load` with `Error::SeveralGoImages`, which lists them. `GoBinary::parse_mapped` reads a memory image; with `None` the base is read from the moduledata's pointer to the pclntab, and `Mapped::base_from` says where it came from. `gobin::minidump::Minidump` reads a minidump's module list and memory: `go_modules` lists the modules whose memory holds a Go pclntab, `module_image` gives a module's mapped bytes, and `read_module` reads it. A selection that names nothing, or a memory image that does not read, fails with `Error::Image` or `Error::Mapped`, whose text says why and what to try.
+
+Every address a memory image gives is a runtime address, and file offsets (`pclntab_offset`, a section's `file_offset`) count from the start of `bin.bytes`: the program read, or the image's first byte. `output::image_json` and `output::image_line` give the JSON object and the phrase the command line prints.
 
 ## Frames at a PC
 

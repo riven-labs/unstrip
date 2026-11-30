@@ -9,6 +9,7 @@ With no mode flag unstrip prints the function listing. Every other analysis is o
 The examples are real runs of unstrip built from this repository after 2.1.0, on the fixtures `testdata/build-fixtures.sh` builds (`beacon`, `depsdemo`, `strlits`, `typeid` and the garble builds of `beacon`) and on two more builds of the testdata sources with Go 1.26.8, made for linux/amd64 with `-trimpath -ldflags='-s -w'`: `featureset` from `testdata/featureset.go` and `inline3` from `testdata/inline3`. Long output is cut where it shows `...`.
 
 - [The function listing](#the-function-listing)
+- [Input](#input): programs inside a file, memory images and minidumps
 - [Analysis modes](#analysis-modes)
 - [Mode modifiers](#mode-modifiers)
 - [Output](#output)
@@ -51,6 +52,70 @@ Free functions outside the standard library (`main.run`, `main.main`) get none: 
 How the table was checked. On builds of a test program using `net/http`, `crypto/tls`, `encoding/json`, `text/template` and `os/exec`, made with Go 1.15.15, 1.18.10, 1.20.14 and 1.22.12 for linux/amd64 and windows/386 and with Go 1.26.8 for those and linux/arm64, the table gave 2,752 to 3,333 standard library functions per build a signature where the method tables give none. That took the share of standard library functions (closures and wrappers included) with a signature from 43 to 49% to 81 to 90%. Each one was compared with the DWARF of the same build unstripped (parameter and result names and types, aliases resolved): 2,516 to 3,159 per build could be compared, and all of them matched except these. Go 1.15 to 1.20 DWARF leaves out blank (`_`) parameters, which the source and the table have (14 to 16 per build). On Go 1.22.12, `runtime.(*traceStackTable).put` returns `uint64` but the table says `uint32`, and 4 or 5 functions have a parameter named differently: Ghidra's data took those from the `trace.go` and `mbitmap_noallocheaders.go` variants, not the files the default GOEXPERIMENT builds. On Go 1.26.8, which reads go1.26.0, 10 functions that Go 1.26 patch releases changed differ (`crypto/x509.matchHostnames`, `encoding/asn1.parseField` and others). Of a sample of 16 exported functions per release, the 8 or 9 with a table signature matched `go doc` from the same toolchain; the others were inlined away or kept their reflection signature.
 
 `--format json` gives each function's `size`, `end`, and for a signature its `signature_source` (`reflection` or `stdlib`) and `signature_release`. `--no-signatures` prints the listing without signatures.
+
+## Input
+
+unstrip reads the file as the ELF, PE or Mach-O it is. It also reads a Go program inside another file, a module dumped from memory, and a Windows minidump. When it reads anything other than the file itself, every mode says so: a line on stderr (`unstrip: reading ...`), an `image:` line in `--info`, and an `image` object in every JSON document (see [JSON documents](#json-documents)).
+
+**A Go program inside a file.** A program with its own ELF, PE or Mach-O header further in: bytes written in front of it, a payload a dropper carries in the clear, an executable in another's resources or overlay. When the file has no Go metadata of its own and carries exactly one such program, that program is read in place, at its own addresses; with several, the run stops and lists them. A Go program that carries another is read as itself, and `--image` picks the other. File offsets in the output (`pclntab:`, the section list) count from the start of the program read. A program that is packed, compressed or encrypted inside the file is not found: unstrip finds a program by its header and unpacks nothing.
+
+```
+$ unstrip hello.junk --images
+image  offset          length  container  platform        go
+0      0x0            1598502  (the file itself: no Go metadata of its own)
+1      0x384          1597602  ELF        linux/amd64     go1.26.8
+$ unstrip hello.junk --info
+unstrip: reading the Go program at file offset 0x384 (1597602 bytes) inside the file
+go version:    go1.26.8
+...
+image:         the Go program at file offset 0x384 (1597602 bytes) inside the file
+container:     ELF (amd64, little-endian)
+...
+$ unstrip hello.junk --carve hello.bin
+unstrip: reading the Go program at file offset 0x384 (1597602 bytes) inside the file
+wrote 1597602 bytes (the Go program at file offset 0x384) to hello.bin
+```
+
+**A module dumped from memory.** One image as the loader mapped it, each section at its virtual address from the image's first byte, with its PE or ELF headers or with them zeroed. The base the image was mapped at comes from the image: the runtime finds its function table through `runtime.firstmoduledata`, whose first words point at the pclntab and at a table inside it, so the word that points at the pclntab, less the pclntab's offset in the dump, is the address the dump starts at. That holds wherever ASLR put the image and whether or not the headers survive. With the headers zeroed, the section map is rebuilt from the moduledata, which records where the text, data and bss lie; the bytes between them read as read-only data, and the build info's GOOS names the container (PE for Windows, Mach-O for Darwin, ELF otherwise). Every address printed is the runtime address, so `--addr` takes a PC from the live process as it is, without `--rebase`. A PE in its mapped layout is recognised without being asked; a dump without headers is tried as memory when it is no container and carries no program. An ELF from Go's own linker has the same layout mapped as on disk, so a dump with ELF headers reads as a file unless `--base` is given.
+
+```
+$ unstrip hello.mem --info
+unstrip: reading memory, mapped at 0x7ff612340000 (from the moduledata), PE headers
+go version:    go1.26.8
+...
+image:         memory, mapped at 0x7ff612340000 (from the moduledata), PE headers
+container:     PE (amd64, little-endian)
+pclntab:       0x00000000000df588 (1066 KB)
+functions:     1965
+text start:    0x00007ff612341000
+...
+$ unstrip hello.wiped.mem --info
+unstrip: reading memory, mapped at 0x7ff612340000 (from the moduledata), headers wiped, sections from the moduledata
+...
+sections:
+  0x00007ff612340000..0x00007ff612341000     4096 bytes  rodata     (noptr, ro)  .rodata
+  0x00007ff612341000..0x00007ff6123e6850   677968 bytes  text       (-, ro)  .text
+  0x00007ff6123e6850..0x00007ff6124c6560   916752 bytes  rodata     (noptr, ro)  .rodata
+  0x00007ff6124c6560..0x00007ff6124cb280    19744 bytes  noptrdata  (noptr, rw)  .noptrdata
+  0x00007ff6124cb280..0x00007ff6124d39c0    34624 bytes  data       (ptr, rw)  .data
+  0x00007ff6124d39c0..0x00007ff612519320   285024 bytes  bss        (ptr, rw)  .bss
+  0x00007ff612519320..0x00007ff61251d868    17736 bytes  bss        (noptr, rw)  .noptrbss
+  0x00007ff61251d868..0x00007ff61252a000    51096 bytes  rodata     (noptr, ro)  .rodata
+$ unstrip hello.wiped.mem --base 0x7ff612350000
+unstrip: memory image: a Go pclntab is at offset 0xdf588, but no moduledata points at its address 0x7ff61242f588 under base 0x7ff612350000; the moduledata there says the image was mapped at 0x7ff612340000, try --base 0x7ff612340000
+```
+
+When no moduledata points at the pclntab (the data section is missing from the dump), a PE with headers still gives its functions at the image base its header records; without headers the run stops and says why. In memory a position-independent ELF's itab slots that the linker pointed at `runtime.unreachableMethod` keep their link-time address, because the linker writes them without a dynamic relocation, so `--itabs` does not mark them pruned there.
+
+**A Windows minidump.** A `.dmp` written with full memory (Task Manager, `procdump -ma`, most sandboxes) holds every module's mapped image. unstrip reads the part of the format it needs itself: the header, the stream directory, the module list, and the Memory and Memory64 lists. The module whose memory holds a Go pclntab is read at the base the module list records; with several, the run stops and lists them. An image a loader mapped by hand is in no module list: the error then gives the address of a pclntab found in memory outside every module, and `--base` with the address that image starts at reads it. `--carve` writes the module's mapped image, which `--base` reads again.
+
+Checked on images built from the test fixtures by a helper in `tests/memory.rs` that lays each section at its virtual address and applies the base relocations, never by running a program: 10 ELF builds (Go 1.15 to 1.27, amd64, arm64 and 386, one garbled) at their own address, 3 position-independent ELF builds moved to 0x555555554000 (0x56555000 for 386), 5 PE builds (Go 1.8 to 1.26, amd64 and 386) at their own base and, the 4 that carry relocations, at a base 0x7ff000000000 higher (0x10000000 for 386), each with headers and with the header page zeroed, 2 Mach-O builds with their headers zeroed, and 2 PE builds in minidumps. On all 54 the functions, types, itabs and build info equal those read from the file, each address moved by the base.
+
+- `--images`: list what the input holds. Row 0 is the file itself, then each Go program it carries, with its file offset, length, container, platform and Go release. For a minidump, its modules that hold a Go program, by base. `--format json` puts them under `images`, each with `index`, `kind` (`file`, `embedded` or `module`), `offset` or `base`, `len`, `module`, `container`, `goos`, `goarch`, `go_version`, and `go`, false on row 0 when the file has no Go metadata of its own.
+- `--image <N>`: read the Nth program `--images` lists; 0 is the file itself. In a minidump, the Nth Go module.
+- `--offset <OFF>`: read the program whose header starts at this file offset (hex with `0x`, or decimal).
+- `--base <ADDR>`: read the input as memory in its mapped layout, its first byte mapped at `ADDR`. In a minidump, the module at that base, or the memory there when no module starts at it.
+- `--carve <PATH>`: write the bytes of the program read to `PATH` and stop: a program inside the file as it lies there, or a minidump module's mapped image. Refused for a program read as the file itself. `--symbols-as` rewrites only a program read as the file itself, so carve first.
 
 ## Analysis modes
 
@@ -98,7 +163,7 @@ garble:        garbled (confidence 1.00)
 ...
 ```
 
-When the file has no Go metadata, `--info` prints the reason with the container, file size and entropy the probe saw, and exits 1. The reasons are: packed (UPX by its `UPX!` header or section names, other packers by section names, or a high-entropy layout), truncated (the file is shorter than its headers say), a Go program carried as data, not a Go program, and not an ELF, PE or Mach-O file. A file whose start is no container, or whose header does not parse, is searched for a Go program with its own ELF, PE or Mach-O header further in (bytes written in front of a program, a stub that carries one); the reason then gives its offset, length and platform, and the program reads once those bytes are carved out. Every other mode's error names the same reason. Here on a linux/amd64 Go program packed with UPX's LZMA method:
+When the file has no Go metadata, `--info` prints the reason with the container, file size and entropy the probe saw, and exits 1. The reasons are: packed (UPX by its `UPX!` header or section names, other packers by section names, or a high-entropy layout), truncated (the file is shorter than its headers say), a Go program carried as data, not a Go program, and not an ELF, PE or Mach-O file. A Go program the file carries with its own header is read in place (see [Input](#input)); when it cannot be, because the file carries several or `--image 0` asks for the file itself, the reason gives the first one's offset, length and platform. Every other mode's error names the same reason. Here on a linux/amd64 Go program packed with UPX's LZMA method:
 
 ```
 $ unstrip hello.upx --info
@@ -590,6 +655,7 @@ Every `--format json` document is an object whose first field is `schema_version
 | `--addr-file` | `entries` |
 | `--strings --strings-runs` | `runs` |
 | `--reflect-names` | `names` |
+| `--images` | `images` |
 
 ```
 $ unstrip beacon.linux-amd64.stripped --itabs --format json
@@ -600,6 +666,8 @@ $ unstrip beacon.linux-amd64.stripped --itabs --format json
       "addr": 7909320,
 ...
 ```
+
+When the program read is not the input file itself, every document also carries `image`, after `schema_version`: `{"kind": "embedded", "offset", "len"}` for a program inside the file, or `{"kind": "memory", "base", "base_from", "headers", "module"}` for memory, where `base_from` is `given`, `moduledata`, `header` or `module_list`, `headers` is `PE` or `ELF` (null when wiped), and `module` is a minidump module's path. The function listing carries it after `function_count`.
 
 unstrip 2.1 and earlier printed those modes as a bare list or map. `--format goresym` follows GoReSym's schema and carries no `schema_version`. A test runs every JSON mode and checks the field.
 
