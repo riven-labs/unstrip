@@ -1061,6 +1061,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             filter: args.filter.clone(),
         };
         let recovered = unstrip::strings::extract(&bin, &opts);
+        if recovered.is_empty() && opts.filter.is_none() {
+            eprintln!("unstrip: no printable run found in the binary's read-only data");
+        }
         match args.format {
             OutFormat::Json => {
                 serde_json::to_writer_pretty(&mut out, &recovered)?;
@@ -1084,6 +1087,11 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 "unstrip: no instruction scanner for {} yet, so no literal is proven; \
                  --strings-runs prints the printable runs",
                 bin.arch.as_str()
+            );
+        } else if report.literals.is_empty() {
+            eprintln!(
+                "unstrip: the code pairs no pointer with a length in read-only data, so no \
+                 literal is proven; --strings-runs prints the printable runs"
             );
         }
         let min_len = args.strings_min.unwrap_or(1) as u64;

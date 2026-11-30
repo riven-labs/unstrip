@@ -269,6 +269,26 @@ else
     echo "go1.15.15 not installed; skipping strlits.go115.linux-amd64.stripped"
 fi
 
+# strlits.go again with Windows releases that keep read-only data inside
+# .text (Go 1.10 and older have no .rdata), for literal and run recovery
+# there. A release comes from ~/sdk/goX.Y.Z; Go 1.4 and older build only for
+# the host, so their fixture needs a windows/amd64 host. Same optional-skip
+# contract.
+for target in 1.2.2:amd64 1.5.4:amd64 1.8.7:amd64 1.8.7:386 1.10.8:amd64; do
+    version=${target%%:*}
+    goarch=${target#*:}
+    sdk="$HOME/sdk/go$version"
+    tag=go$(echo "$version" | awk -F. '{print $1 $2}')
+    out="strlits.$tag.windows-$goarch.stripped.exe"
+    if [ ! -x "$sdk/bin/go" ] && [ ! -x "$sdk/bin/go.exe" ]; then
+        echo "go$version not installed; skipping $out"
+        continue
+    fi
+    echo "building $out (go$version)"
+    GOROOT=$sdk GOOS=windows GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off \
+        "$sdk/bin/go" build -ldflags='-s -w' -o "$out" strlits.go || echo "go$version could not build $out"
+done
+
 # typeid/ holds types that reference each other and two packages named sync,
 # for type identity and Go-syntax rendering. The binary run with `dump`
 # prints the reflect view the tests restate. Go 1.12 (a map record without a

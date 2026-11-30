@@ -220,3 +220,67 @@ fn go115_build_outside_module_mode_has_a_version_and_no_modinfo() {
     assert_eq!(info.go_version, "go1.15.15");
     assert!(info.path.is_none() && info.main.is_none() && info.deps.is_empty());
 }
+
+/// Windows builds of Go 1.10 and older have no `.rdata`: the linker writes
+/// the read-only data into `.text` after the code.
+const OLD_WINDOWS: [&str; 5] = [
+    "strlits.go12.windows-amd64.stripped.exe",
+    "strlits.go15.windows-amd64.stripped.exe",
+    "strlits.go18.windows-amd64.stripped.exe",
+    "strlits.go18.windows-386.stripped.exe",
+    "strlits.go110.windows-amd64.stripped.exe",
+];
+
+#[test]
+fn old_windows_literals_are_read_from_the_text_section() {
+    for name in OLD_WINDOWS {
+        let Some(bin) = fixture(name) else {
+            continue;
+        };
+        assert!(
+            !bin.sections.iter().any(|s| s.name == ".rdata"),
+            "{name} keeps its read-only data in .text"
+        );
+        let report = recover(&bin);
+        check_invariants(&bin, &report);
+        assert!(
+            report.literals.iter().all(|l| bin
+                .section_for_addr(l.addr)
+                .is_some_and(|s| s.name == ".text")),
+            "{name}: every literal is in .text"
+        );
+        // Go 1.7 and later code pairs its literals the way the scanner reads;
+        // Go 1.2 to 1.6 code mostly does not, so there only what is reported
+        // is checked.
+        if name.contains("go18") || name.contains("go110") {
+            check_strlits(name);
+        }
+    }
+}
+
+#[test]
+fn old_windows_runs_are_read_from_the_text_section() {
+    for name in OLD_WINDOWS {
+        let Some(bin) = fixture(name) else {
+            continue;
+        };
+        let runs = unstrip::strings::extract(&bin, &unstrip::strings::Options::default());
+        assert!(
+            runs.iter()
+                .any(|r| r.text.contains("strlits global banner value")),
+            "{name}: the printable runs after the code hold the banner"
+        );
+        let pcln = Pclntab::parse(&bin).expect("pclntab");
+        let code_end = pcln
+            .functions()
+            .expect("functions")
+            .iter()
+            .filter_map(|f| Some(f.address + f.size?))
+            .max()
+            .expect("a function");
+        assert!(
+            runs.iter().all(|r| r.addr >= code_end),
+            "{name}: no run is read from the code"
+        );
+    }
+}

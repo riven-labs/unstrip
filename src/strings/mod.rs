@@ -19,7 +19,7 @@ mod literals;
 
 use serde::Serialize;
 
-use crate::gobin::{GoBinary, SectionKind};
+use crate::gobin::{GoBinary, Section, SectionKind};
 
 pub use literals::{literals, Dropped, Header, Literal, Literals, Origin, Site, Use};
 
@@ -68,26 +68,26 @@ impl Default for Options {
 /// section bytes; the addresses returned are link-time VAs.
 ///
 /// Sections walked: every section classified as
-/// [`SectionKind::ReadOnlyData`] or [`SectionKind::NoPtrData`]. The
-/// pclntab and text sections are deliberately excluded: pclntab carries
-/// its own string table (recovered by [`crate::pclntab`]) and text
-/// contains instruction bytes that occasionally form printable runs but
-/// are not literals.
+/// [`SectionKind::ReadOnlyData`] or [`SectionKind::NoPtrData`], and on a
+/// binary that keeps its read-only data in the text section (Windows builds
+/// from Go 1.10 and older), the text section's bytes after the last
+/// function. The pclntab and the code are excluded: the pclntab carries its
+/// own string table (recovered by [`crate::pclntab`]) and code holds
+/// instruction bytes that occasionally form printable runs but are not
+/// literals.
 pub fn extract(bin: &GoBinary, opts: &Options) -> Vec<GoString> {
     let mut out = Vec::new();
-    for section in &bin.sections {
-        if !matches!(
-            section.kind,
-            SectionKind::ReadOnlyData | SectionKind::NoPtrData
-        ) {
-            continue;
+    let mut regions: Vec<Region> = bin
+        .sections
+        .iter()
+        .filter(|s| matches!(s.kind, SectionKind::ReadOnlyData | SectionKind::NoPtrData))
+        .map(Region::whole)
+        .collect();
+    regions.extend(read_only_in_text(bin));
+    for region in &regions {
+        for (addr, slice) in region.pieces(bin) {
+            extract_runs(slice, addr, &region.section.name, opts, &mut out);
         }
-        let end = section
-            .file_offset
-            .saturating_add(section.file_size)
-            .min(bin.bytes.len());
-        let slice = &bin.bytes[section.file_offset..end];
-        extract_runs(slice, section.addr, &section.name, opts, &mut out);
         if let Some(cap) = opts.max {
             if out.len() >= cap {
                 out.truncate(cap);
@@ -96,6 +96,110 @@ pub fn extract(bin: &GoBinary, opts: &Options) -> Vec<GoString> {
         }
     }
     out
+}
+
+/// A stretch of one section that holds read-only data.
+#[derive(Debug, Clone)]
+pub(crate) struct Region<'a> {
+    pub(crate) section: &'a Section,
+    /// `[start, end)` link-time addresses inside `section`.
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+}
+
+impl<'a> Region<'a> {
+    fn whole(section: &'a Section) -> Region<'a> {
+        Region {
+            section,
+            start: section.addr,
+            end: section.addr.saturating_add(section.file_size as u64),
+        }
+    }
+
+    pub(crate) fn contains(&self, addr: u64, len: u64) -> bool {
+        self.start <= addr && addr.saturating_add(len) <= self.end
+    }
+
+    /// The region's file-backed bytes with the address of their first byte,
+    /// in up to two pieces: the pclntab, when it sits inside, is cut out.
+    pub(crate) fn pieces(&self, bin: &'a GoBinary) -> Vec<(u64, &'a [u8])> {
+        let (pclntab_start, pclntab_end) = pclntab_span(bin);
+        let spans = if pclntab_start != 0 && self.start < pclntab_end && pclntab_start < self.end {
+            vec![
+                (self.start, pclntab_start.max(self.start)),
+                (pclntab_end.min(self.end), self.end),
+            ]
+        } else {
+            vec![(self.start, self.end)]
+        };
+        let mut out = Vec::new();
+        for (lo, hi) in spans {
+            if hi <= lo {
+                continue;
+            }
+            let Some(start) = self.section.file_offset_of(lo) else {
+                continue;
+            };
+            let section_end = self
+                .section
+                .file_offset
+                .saturating_add(self.section.file_size)
+                .min(bin.bytes.len());
+            let end = start.saturating_add((hi - lo) as usize).min(section_end);
+            if let Some(bytes) = bin.bytes.get(start..end) {
+                out.push((lo, bytes));
+            }
+        }
+        out
+    }
+}
+
+/// `[start, end)` of the pclntab, cut at the end of the section it starts in.
+/// A table found by scanning has no recorded size, and the size taken for it
+/// can run on into the sections after it.
+pub(crate) fn pclntab_span(bin: &GoBinary) -> (u64, u64) {
+    let start = bin.pclntab_addr;
+    let mut end = start.saturating_add(bin.pclntab_size as u64);
+    if let Some(section) = bin.section_for_addr(start) {
+        end = end.min(section.addr.saturating_add(section.file_size as u64));
+    }
+    (start, end)
+}
+
+/// The read-only data a binary keeps in its text section, after the code:
+/// Windows builds from Go 1.10 and older have no `.rdata`, and the linker
+/// writes the strings, the type data and the pclntab into `.text` behind
+/// the last function. Recognized by the pclntab or the type data
+/// (`moduledata.types`) lying in a text section. None on every other build.
+pub(crate) fn read_only_in_text(bin: &GoBinary) -> Option<Region<'_>> {
+    let text_holding = |addr: u64| {
+        bin.section_for_addr(addr)
+            .filter(|s| s.kind == SectionKind::Text)
+    };
+    let section = match text_holding(bin.pclntab_addr) {
+        Some(s) => s,
+        None => {
+            let md = crate::moduledata::ModuleData::locate(bin).ok()?;
+            text_holding(md.types)?
+        }
+    };
+    let pcln = crate::pclntab::Pclntab::parse(bin).ok()?;
+    let code_end = pcln
+        .functions_with_offsets()
+        .ok()?
+        .iter()
+        .map(|f| f.address.saturating_add(f.size))
+        .filter(|&end| section.contains_addr(end.saturating_sub(1)))
+        .max()?;
+    let region = Region {
+        section,
+        start: code_end,
+        end: section.addr.saturating_add(section.file_size as u64),
+    };
+    if region.end <= region.start {
+        return None;
+    }
+    Some(region)
 }
 
 /// Scan one byte slice for printable-ASCII runs.

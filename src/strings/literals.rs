@@ -225,6 +225,7 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
     let mds = crate::moduledata::ModuleData::locate_all(bin).unwrap_or_default();
     let excluded = type_data_addrs(bin, &mds);
     let ps = bin.pointer_size() as u64;
+    let read_only = ReadOnly::new(bin);
     let mut dropped = Dropped::default();
     let mut by_extent: BTreeMap<(u64, u64), Vec<Use>> = BTreeMap::new();
     for pair in &scan.pairs {
@@ -232,7 +233,7 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
             dropped.pointer_data += 1;
             continue;
         }
-        if read_only_bytes(bin, pair.ptr, pair.len).is_none() {
+        if read_only.bytes(bin, pair.ptr, pair.len).is_none() {
             dropped.out_of_bounds += 1;
             continue;
         }
@@ -255,7 +256,9 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
     let table = Table::new(by_extent.keys().copied(), ceiling);
     let mut headers: BTreeMap<(u64, u64), Vec<Header>> = BTreeMap::new();
     if let Some(span) = table.span() {
-        for (addr, section, ptr, len) in static_headers(bin, span, &excluded, &mut dropped) {
+        for (addr, section, ptr, len) in
+            static_headers(bin, &read_only, span, &excluded, &mut dropped)
+        {
             headers
                 .entry((ptr, len))
                 .or_default()
@@ -308,9 +311,9 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
         .map(|bi| bi.go_version);
     let mut out = Vec::with_capacity(by_extent.len());
     for ((addr, len), mut uses) in by_extent {
-        // SAFETY: every extent was checked by `read_only_bytes` above, or
+        // SAFETY: every extent was checked by `ReadOnly::bytes` above, or
         // by `static_headers`, which checks the same way.
-        let Some(bytes) = read_only_bytes(bin, addr, len) else {
+        let Some(bytes) = read_only.bytes(bin, addr, len) else {
             continue;
         };
         let bytes = bytes.to_vec();
@@ -554,26 +557,70 @@ fn go_minor(version: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// The bytes of a candidate literal, when they sit wholly inside one
-/// read-only data section's file-backed bytes and it is not the pclntab.
-fn read_only_bytes(bin: &GoBinary, addr: u64, len: u64) -> Option<&[u8]> {
-    if len == 0 || len > MAX_LEN {
-        return None;
+/// Where a literal's bytes may sit: the read-only data sections, and on a
+/// binary that keeps its read-only data in the text section, the part after
+/// the code (see [`super::read_only_in_text`]).
+struct ReadOnly<'a> {
+    in_text: Option<super::Region<'a>>,
+}
+
+impl<'a> ReadOnly<'a> {
+    fn new(bin: &'a GoBinary) -> ReadOnly<'a> {
+        ReadOnly {
+            in_text: super::read_only_in_text(bin),
+        }
     }
-    let section = bin.section_for_addr(addr)?;
-    if section.kind != SectionKind::ReadOnlyData {
-        return None;
+
+    /// The bytes of a candidate literal, when they sit wholly inside the
+    /// file-backed bytes of one read-only region and not in the pclntab.
+    fn bytes(&self, bin: &'a GoBinary, addr: u64, len: u64) -> Option<&'a [u8]> {
+        if len == 0 || len > MAX_LEN {
+            return None;
+        }
+        let section = bin.section_for_addr(addr)?;
+        let read_only = match section.kind {
+            SectionKind::ReadOnlyData => true,
+            SectionKind::Text => self.in_text.as_ref().is_some_and(|r| r.contains(addr, len)),
+            _ => false,
+        };
+        if !read_only {
+            return None;
+        }
+        let (pclntab_start, pclntab_end) = super::pclntab_span(bin);
+        if pclntab_start <= addr && addr < pclntab_end {
+            return None;
+        }
+        let start = section.file_offset_of(addr)?;
+        let end = start.checked_add(usize::try_from(len).ok()?)?;
+        if end > section.file_offset.saturating_add(section.file_size) {
+            return None;
+        }
+        bin.bytes.get(start..end)
     }
-    let pclntab_end = bin.pclntab_addr.saturating_add(bin.pclntab_size as u64);
-    if bin.pclntab_addr <= addr && addr < pclntab_end {
-        return None;
+
+    /// The data that can hold a static string header, with the address of
+    /// its first byte and the name of its section: every data and read-only
+    /// data section, and the read-only data in the text section.
+    fn header_spans(&self, bin: &'a GoBinary) -> Vec<(u64, &'a [u8], &'a str)> {
+        let mut out = Vec::new();
+        for section in &bin.sections {
+            if !matches!(
+                section.kind,
+                SectionKind::ReadOnlyData | SectionKind::NoPtrData | SectionKind::Data
+            ) {
+                continue;
+            }
+            if let Some(bytes) = section_bytes(bin, section) {
+                out.push((section.addr, bytes, section.name.as_str()));
+            }
+        }
+        if let Some(region) = &self.in_text {
+            for (addr, bytes) in region.pieces(bin) {
+                out.push((addr, bytes, region.section.name.as_str()));
+            }
+        }
+        out
     }
-    let start = section.file_offset_of(addr)?;
-    let end = start.checked_add(usize::try_from(len).ok()?)?;
-    if end > section.file_offset.saturating_add(section.file_size) {
-        return None;
-    }
-    bin.bytes.get(start..end)
 }
 
 /// Whether the pointer-sized word at `addr` is itself an address inside
@@ -619,6 +666,7 @@ fn type_data_addrs(bin: &GoBinary, mds: &[crate::moduledata::ModuleData]) -> Has
 /// pointer, length)`.
 fn static_headers(
     bin: &GoBinary,
+    read_only: &ReadOnly<'_>,
     span: (u64, u64),
     excluded: &HashSet<u64>,
     dropped: &mut Dropped,
@@ -637,19 +685,10 @@ fn static_headers(
         v
     };
     let mut out = Vec::new();
-    for section in &bin.sections {
-        if !matches!(
-            section.kind,
-            SectionKind::ReadOnlyData | SectionKind::NoPtrData | SectionKind::Data
-        ) {
-            continue;
-        }
-        let Some(bytes) = section_bytes(bin, section) else {
-            continue;
-        };
-        let mut off = (ps as u64 - section.addr % ps as u64) as usize % ps;
+    for (base, bytes, section) in read_only.header_spans(bin) {
+        let mut off = (ps as u64 - base % ps as u64) as usize % ps;
         while off + 2 * ps <= bytes.len() {
-            let addr = section.addr + off as u64;
+            let addr = base + off as u64;
             let ptr = word(&bytes[off..]);
             let in_span = span.0 <= ptr && ptr < span.1;
             // The string table itself holds no headers.
@@ -672,12 +711,12 @@ fn static_headers(
                 off += ps;
                 continue;
             }
-            if read_only_bytes(bin, ptr, len).is_none() {
+            if read_only.bytes(bin, ptr, len).is_none() {
                 dropped.out_of_bounds += 1;
                 off += ps;
                 continue;
             }
-            out.push((addr, section.name.clone(), ptr, len));
+            out.push((addr, section.to_string(), ptr, len));
             off += 2 * ps;
         }
     }
