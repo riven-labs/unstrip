@@ -204,11 +204,44 @@ fn go_prologue(arch: Arch, code: &[u8]) -> Option<bool> {
     })
 }
 
-struct Image {
-    offset: usize,
-    len: usize,
-    goos: Option<String>,
-    goarch: Option<String>,
+/// A Go program found inside a file, by its own container header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Image {
+    pub(crate) offset: usize,
+    pub(crate) len: usize,
+    pub(crate) goos: Option<String>,
+    pub(crate) goarch: Option<String>,
+}
+
+/// The first Go program in `bytes` that starts after offset 0 with its own
+/// ELF, PE or Mach-O header and reads as a Go binary on its own: the image
+/// in a file whose start is no container, such as one with bytes written in
+/// front of a Go program.
+pub(crate) fn find_image(bytes: &[u8]) -> Option<Image> {
+    let mut parses = 0usize;
+    for start in 1..bytes.len() {
+        if !looks_like_header(bytes, start) {
+            continue;
+        }
+        parses += 1;
+        if parses > MAX_HEADER_PARSES {
+            return None;
+        }
+        let Some(len) = image_len(&bytes[start..]) else {
+            continue;
+        };
+        let Ok(inner) = parse_container(bytes[start..start + len].to_vec(), true) else {
+            continue;
+        };
+        let (goos, goarch) = platform_of(&inner);
+        return Some(Image {
+            offset: start,
+            len,
+            goos,
+            goarch,
+        });
+    }
+    None
 }
 
 /// Find an ELF, PE, or Mach-O image inside `bytes` (not at offset 0, which is the

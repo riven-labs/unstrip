@@ -347,6 +347,13 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- A Go program with bytes written in front of it was reported as "not an
+  ELF, PE or Mach-O file". When the file's start is no container, or its
+  header does not parse, the bytes are searched for a Go program with its
+  own header, and the reason (`embedded_go_image`) gives its offset, length
+  and platform: "a Go program (linux/amd64) starts at file offset 0x384 and
+  runs 1802402 bytes; carve those bytes out to read it". It is not read in
+  place yet.
 - `--symbols-as elf` on a PE file, or `pe` on an ELF file, refused the run.
   The symbol table is written in the format the input has, with a note on
   stderr. `macho` is accepted as a name and refused with the reason: there

@@ -259,6 +259,15 @@ pub fn diagnose(bytes: &[u8], err: &Error) -> Option<Unreadable> {
         Some(p) if p.declared_size > p.file_size => Some((p.file_size, p.declared_size)),
         _ => None,
     };
+    // A file whose start is no container, or whose header does not parse,
+    // may still hold a Go program further in: bytes written in front of it,
+    // or a stub that carries it.
+    let container_failed =
+        probe.is_none() || matches!(err, Error::UnknownContainer | Error::Goblin(_));
+    let carried = match container_failed {
+        true => crate::gobin::embedded::find_image(bytes),
+        false => None,
+    };
     let (reason, detail) = match (err, &packer, truncated, &probe) {
         (Error::EmbeddedGoImage { .. }, ..) => (Reason::EmbeddedGoImage, err.to_string()),
         (_, Some(packer), ..) => {
@@ -274,6 +283,26 @@ pub fn diagnose(bytes: &[u8], err: &Error) -> Option<Unreadable> {
             Reason::Truncated,
             format!("truncated: the file is {have} bytes and its headers describe {want}"),
         ),
+        (_, None, None, _) if carried.is_some() => {
+            let image = carried.as_ref().expect("checked by the guard");
+            let platform = match (&image.goos, &image.goarch) {
+                (Some(os), Some(arch)) => format!(" ({os}/{arch})"),
+                (Some(one), None) | (None, Some(one)) => format!(" ({one})"),
+                (None, None) => String::new(),
+            };
+            let what = match &probe {
+                None => "not an ELF, PE or Mach-O file",
+                Some(_) => "the file's own header does not parse",
+            };
+            (
+                Reason::EmbeddedGoImage,
+                format!(
+                    "{what}, but a Go program{platform} starts at file offset 0x{:x} and runs \
+                     {} bytes; carve those bytes out to read it",
+                    image.offset, image.len
+                ),
+            )
+        }
         (_, None, None, None) => (
             Reason::NotAContainer,
             "not an ELF, PE or Mach-O file".to_string(),

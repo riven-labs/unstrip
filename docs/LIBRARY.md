@@ -35,7 +35,7 @@ println!("{} types, {} itabs", types.len(), itabs.len());
 
 `GoBinary::parse` takes the bytes instead of a path. `with_gofunc` hands the pclntab the moduledata's `gofunc` address, which the funcdata readers (the inline tree among them) need on Go 1.18 and later. `ModuleData::locate_all` follows `runtime.firstmoduledata.next` for every module in the chain; on disk a binary almost always has one. On `testdata/beacon` the last line prints `2921 types, 276 itabs`.
 
-When a file is a dropper, installer or other container whose only pclntab belongs to a Go program carried as data, parsing fails with `Error::EmbeddedGoImage`, which gives the carried program's file offset, its length when its header is intact, and its GOOS/GOARCH. Parse that byte range to read it.
+When a file is a dropper, installer or other container whose only pclntab belongs to a Go program carried as data, parsing fails with `Error::EmbeddedGoImage`, which gives the carried program's file offset, its length when its header is intact, and its GOOS/GOARCH. Parse that byte range to read it. A file with no container at offset 0, such as a Go program with bytes written in front of it, fails to parse with the container error; `triage::diagnose` then finds the program by its own header and gives its offset and length in `detail`, with the reason `EmbeddedGoImage`.
 
 ## Frames at a PC
 

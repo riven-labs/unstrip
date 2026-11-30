@@ -98,7 +98,7 @@ garble:        garbled (confidence 1.00)
 ...
 ```
 
-When the file has no Go metadata, `--info` prints the reason with the container, file size and entropy the probe saw, and exits 1. The reasons are: packed (UPX by its `UPX!` header or section names, other packers by section names, or a high-entropy layout), truncated (the file is shorter than its headers say), a Go program carried as data, not a Go program, and not an ELF, PE or Mach-O file. Every other mode's error names the same reason. Here on a linux/amd64 Go program packed with UPX's LZMA method:
+When the file has no Go metadata, `--info` prints the reason with the container, file size and entropy the probe saw, and exits 1. The reasons are: packed (UPX by its `UPX!` header or section names, other packers by section names, or a high-entropy layout), truncated (the file is shorter than its headers say), a Go program carried as data, not a Go program, and not an ELF, PE or Mach-O file. A file whose start is no container, or whose header does not parse, is searched for a Go program with its own ELF, PE or Mach-O header further in (bytes written in front of a program, a stub that carries one); the reason then gives its offset, length and platform, and the program reads once those bytes are carved out. Every other mode's error names the same reason. Here on a linux/amd64 Go program packed with UPX's LZMA method:
 
 ```
 $ unstrip hello.upx --info

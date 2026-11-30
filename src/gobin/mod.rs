@@ -6,7 +6,7 @@ use goblin::Object;
 use crate::error::Error;
 use crate::Result;
 
-mod embedded;
+pub(crate) mod embedded;
 pub(crate) mod segments;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

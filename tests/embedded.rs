@@ -284,3 +284,48 @@ fn a_go_elf_cut_short_before_its_moduledata_reads_as_itself() {
         }
     }
 }
+
+#[test]
+fn a_go_program_behind_a_junk_prefix_is_named_with_its_offset() {
+    // Bytes written in front of a Go program leave no container at offset
+    // 0, so the file does not open; the reason says where the program is.
+    for (name, platform) in [
+        ("hello.linux-amd64.stripped", "linux/amd64"),
+        ("hello.windows-amd64.stripped.exe", "windows/amd64"),
+        ("hello.darwin-arm64.stripped", "darwin/arm64"),
+    ] {
+        let Some(program) = fixture(name) else {
+            continue;
+        };
+        let mut bytes = b"\0JUNKDATA".repeat(100);
+        let offset = bytes.len();
+        bytes.extend_from_slice(&program);
+        let Err(err) = GoBinary::parse(bytes.clone()) else {
+            panic!("{name}: no container at offset 0");
+        };
+        let why = unstrip::triage::diagnose(&bytes, &err).expect("a reason");
+        assert_eq!(
+            why.reason,
+            unstrip::triage::Reason::EmbeddedGoImage,
+            "{name}"
+        );
+        assert!(
+            why.detail
+                .contains(&format!("({platform}) starts at file offset 0x{offset:x}")),
+            "{name}: {}",
+            why.detail
+        );
+        let carved = GoBinary::parse(bytes[offset..].to_vec()).expect("the carved program reads");
+        assert!(!function_table(&carved).is_empty());
+    }
+    let junk = b"\0JUNKDATA".repeat(1000);
+    let Err(err) = GoBinary::parse(junk.clone()) else {
+        panic!("junk is not a binary");
+    };
+    let why = unstrip::triage::diagnose(&junk, &err).expect("a reason");
+    assert_eq!(
+        why.reason,
+        unstrip::triage::Reason::NotAContainer,
+        "junk alone holds no program"
+    );
+}
