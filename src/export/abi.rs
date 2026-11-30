@@ -211,6 +211,8 @@ fn tuple(
                 name: name.clone(),
                 go_name: format!("({})", go_names.join(", ")),
                 size,
+                addr: None,
+                fields: Vec::new(),
             });
             tuples.by_key.insert(key, name.clone());
             name

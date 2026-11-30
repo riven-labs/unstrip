@@ -9,6 +9,18 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- `--format c` prints the binary's struct types as a C11 header: each
+  struct packed, Go's padding spelled out, so every field sits at the
+  offset its type descriptor records, with `_Static_assert` checks of every
+  size and offset that compile where pointers have the target's width.
+  `--filter`, `--types-full` and `--reflect-relabel` apply. `--format
+  goresym` fills `CReconstructed` from the same generator, with the builtins
+  spelled out so each declaration parses alone, and lists the struct types
+  last in `Types`, ordered for GoReSym's IDA script, which reads them from
+  the end. The disassembler scripts' declarations come from the same code.
+  No C compiler was available: a test lays each struct out from its C types
+  and checks it against the asserts and the descriptors (13,822 checks on
+  six builds). Library: `export::write_c_header`.
 - `--goroutines` names the target of a `go` or `defer` statement whose
   funcval is a closure built on the heap, which is how Go 1.17 and later
   compile most of them. A site resolves (`wrapper` in JSON) when the

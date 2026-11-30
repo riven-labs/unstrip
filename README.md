@@ -102,6 +102,8 @@ $ unstrip featureset --format ghidra > apply.py
 
 `--format ida` and `--format binja` print the same functions, comments, declarations and labels for IDA and Binary Ninja, without prototypes. They have not been run in those tools: they compile as Python and their declarations parse with a standard C parser at the recorded sizes and offsets, and that is all that was checked.
 
+`--format c` prints the struct types as a C header, packed with each field at its recorded offset and `_Static_assert` checks of every size and offset, and `--format goresym` fills GoReSym's `CReconstructed` from the same declarations.
+
 `--install-plugin` adds a menu item instead, `--dispatch-resolver ghidra` lists the possible targets of an interface call, and `--diff` with `--port-symbols` carries names from one build to the next. See [docs/EXPORTERS.md](./docs/EXPORTERS.md).
 
 ## Python

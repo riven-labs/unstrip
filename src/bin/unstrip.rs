@@ -200,7 +200,8 @@ struct Args {
 
     // ----- Output -----
     /// Output format. `goresym` prints the whole binary as GoReSym's JSON
-    /// (`GoReSym -t -d -p`; add --strings for its `Strings`).
+    /// (`GoReSym -t -d -p`; add --strings for its `Strings`); `c` the struct
+    /// types as a C header.
     #[arg(short, long, value_enum, default_value_t = OutFormat::Text, help_heading = "Output")]
     format: OutFormat,
 
@@ -384,6 +385,8 @@ enum OutFormat {
     Ghidra,
     Binja,
     Goresym,
+    /// C declarations of the binary's Go types.
+    C,
 }
 
 impl OutFormat {
@@ -411,6 +414,7 @@ Examples
   unstrip <bin> --itabs                interface dispatch table
   unstrip <bin> --format ghidra > apply.py
   unstrip <bin> --format goresym > out.json  GoReSym's JSON schema
+  unstrip <bin> --format c > types.h     C header of the struct types
   unstrip <bin> --addr 0x4a3c40        PC -> function:file:line
   unstrip <bin> --strings --filter http  string literals and the code using them
   unstrip <bin> --data-at 0x520180 --data-as ifaces --data-count 4
@@ -580,31 +584,74 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if args.format == OutFormat::Goresym {
-        let modes = [
-            ("--info", args.info),
-            ("--buildinfo", args.buildinfo),
-            ("--types", args.types),
-            ("--itabs", args.itabs),
-            ("--capabilities", args.capabilities),
-            ("--reflect-names", args.reflect_names),
-            ("--fingerprint", args.fingerprint),
-            ("--goroutines", args.goroutines),
-            ("--xrefs", args.xrefs),
-            ("--xref", args.xref.is_some()),
-            ("--xref-readers", args.xref_readers.is_some()),
-            ("--xref-writers", args.xref_writers.is_some()),
-            ("--data-at", args.data_at.is_some()),
-            ("--addr", args.addr.is_some()),
-            ("--addr-file", args.addr_file.is_some()),
-            ("--diff", args.diff.is_some()),
-            ("--detect-garble", args.detect_garble),
-            ("--reflect-relabel", args.reflect_relabel),
-            ("--dispatch-resolver", args.dispatch_resolver.is_some()),
-        ];
-        if let Some((flag, _)) = modes.iter().find(|(_, set)| *set) {
+    // `--format goresym` and `--format c` are documents of the whole binary,
+    // not the output of one mode.
+    let modes = [
+        ("--info", args.info),
+        ("--buildinfo", args.buildinfo),
+        ("--types", args.types),
+        ("--itabs", args.itabs),
+        ("--capabilities", args.capabilities),
+        ("--reflect-names", args.reflect_names),
+        ("--fingerprint", args.fingerprint),
+        ("--goroutines", args.goroutines),
+        ("--xrefs", args.xrefs),
+        ("--xref", args.xref.is_some()),
+        ("--xref-readers", args.xref_readers.is_some()),
+        ("--xref-writers", args.xref_writers.is_some()),
+        ("--data-at", args.data_at.is_some()),
+        ("--addr", args.addr.is_some()),
+        ("--addr-file", args.addr_file.is_some()),
+        ("--diff", args.diff.is_some()),
+        ("--detect-garble", args.detect_garble),
+        ("--dispatch-resolver", args.dispatch_resolver.is_some()),
+    ];
+    let mode = modes.iter().find(|(_, set)| *set).map(|(flag, _)| *flag);
+
+    if args.format == OutFormat::C {
+        if let Some(flag) = mode.or(args.strings.then_some("--strings")) {
             return Err(format!(
-                "--format goresym is a document of the whole binary; {flag} does not apply                  (--strings adds its Strings)"
+                "--format c declares the binary's types; {flag} does not apply (--filter, \
+                 --types-full and --reflect-relabel do)"
+            )
+            .into());
+        }
+        let md = ModuleData::locate(&bin)?;
+        let mode = match args.types_full {
+            true => types::Mode::Full,
+            false => types::Mode::Focused,
+        };
+        let mut all = types::recover_with_mode(&bin, &md, mode)?;
+        if args.reflect_relabel {
+            if let Some(names) = unstrip::garble::recover_reflect_names(&bin) {
+                names.relabel_types(&mut all);
+            }
+        }
+        let names = types::TypeNames::new(&all);
+        let declare: Vec<u64> = all
+            .iter()
+            .filter(|t| matches!(t.kind_data, types::KindData::Struct { .. }))
+            .filter(|t| match &args.filter {
+                Some(needle) => t.name.contains(needle) || names.name(t.addr).contains(needle),
+                None => true,
+            })
+            .map(|t| t.addr)
+            .collect();
+        let source = binary_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        export::write_c_header(&mut out, &all, &declare, bin.pointer_size() as u64, &source)?;
+        out.flush()?;
+        return Ok(());
+    }
+
+    if args.format == OutFormat::Goresym {
+        let flag = mode.or(args.reflect_relabel.then_some("--reflect-relabel"));
+        if let Some(flag) = flag {
+            return Err(format!(
+                "--format goresym is a document of the whole binary; {flag} does not apply \
+                 (--strings adds its Strings)"
             )
             .into());
         }

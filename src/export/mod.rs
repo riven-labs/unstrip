@@ -1,4 +1,4 @@
-//! Scripts that apply recovered na            let signature = export.signatures.and_then(|m| m.get(&f.address));es, types, prototypes and labels inside a
+//! Scripts that apply recovered names, types, prototypes and labels inside a
 //! reverse engineering tool: IDA (IDAPython), Ghidra (PyGhidra) and Binary
 //! Ninja.
 //!
@@ -144,6 +144,115 @@ pub fn write_script<W: Write>(
         }
     }
     write(w, target, &export)
+}
+
+/// Writes C declarations of the structs at `declare`, and of the structs
+/// they hold by value, from `types`, for a C compiler (`--format c`).
+///
+/// Every struct is packed and spells out Go's alignment padding, so each
+/// field sits at the offset the Go runtime recorded and each struct has its
+/// recorded size. `_Static_assert` lines check each size and field offset
+/// where the compiler's pointers are `pointer_size` bytes, the target's.
+/// Maps, channels, functions and `unsafe.Pointer` are `void *`.
+pub fn write_c_header<W: Write>(
+    w: &mut W,
+    types: &[Type],
+    declare: &[u64],
+    pointer_size: u64,
+    source: &str,
+) -> io::Result<()> {
+    let mut ctypes = CTypes::new(types, pointer_size, Dialect::C);
+    let decls = ctypes.declarations_of(declare.iter().copied());
+    let n_structs = decls.iter().filter(|d| d.addr.is_some()).count();
+    let comment = |s: &str| s.replace("*/", "* /");
+    let quoted = |s: &str| -> String {
+        s.chars()
+            .map(|c| match c {
+                '"' | '\\' => format!("\\{c}"),
+                ' '..='~' => c.to_string(),
+                _ => "?".to_string(),
+            })
+            .collect()
+    };
+    writeln!(
+        w,
+        "/* Go types of {}, recovered by unstrip {}: {n_structs} structs for a {}-bit target.",
+        comment(source),
+        env!("CARGO_PKG_VERSION"),
+        pointer_size * 8
+    )?;
+    writeln!(w, " *")?;
+    writeln!(
+        w,
+        " * Each struct is packed and spells out Go's padding, so every field sits at"
+    )?;
+    writeln!(
+        w,
+        " * the offset the Go runtime recorded and every struct has its recorded size."
+    )?;
+    writeln!(
+        w,
+        " * The _Static_assert lines check that where pointers are {pointer_size} bytes. Maps,"
+    )?;
+    writeln!(w, " * channels and functions are void *. */")?;
+    writeln!(w)?;
+    writeln!(w, "#include <stdbool.h>")?;
+    writeln!(w, "#include <stddef.h>")?;
+    writeln!(w, "#include <stdint.h>")?;
+    writeln!(w)?;
+    let max = match pointer_size {
+        4 => "0xffffffffu",
+        _ => "0xffffffffffffffffu",
+    };
+    writeln!(w, "#if UINTPTR_MAX == {max}")?;
+    writeln!(w, "#define UNSTRIP_CHECKS 1")?;
+    writeln!(w, "#else")?;
+    writeln!(w, "#define UNSTRIP_CHECKS 0")?;
+    writeln!(w, "#endif")?;
+    for decl in &decls {
+        writeln!(w)?;
+        writeln!(w, "/* {}, {} bytes */", comment(&decl.go_name), decl.size)?;
+        write!(w, "{}", decl.text)?;
+        writeln!(w, "#if UNSTRIP_CHECKS")?;
+        let go_name = quoted(&decl.go_name);
+        writeln!(
+            w,
+            "_Static_assert(sizeof(struct {}) == {}, \"{go_name}\");",
+            decl.name, decl.size
+        )?;
+        for (field, offset) in &decl.fields {
+            writeln!(
+                w,
+                "_Static_assert(offsetof(struct {}, {field}) == {offset}, \"{go_name}.{field}\");",
+                decl.name
+            )?;
+        }
+        writeln!(w, "#endif")?;
+    }
+    Ok(())
+}
+
+/// Each struct of `types` as one C declaration that parses alone, for
+/// GoReSym's `CReconstructed`: packed, the builtins spelled out as anonymous
+/// structs, and no `;` at the end, which GoReSym's IDA script appends. The
+/// list is in declaration order: a struct comes after the structs it holds
+/// by value.
+pub(crate) fn standalone_declarations(types: &[Type], pointer_size: u64) -> Vec<(u64, String)> {
+    let mut ctypes = CTypes::new(types, pointer_size, Dialect::Ida).with_inline_builtins();
+    let decls = ctypes.declarations(types);
+    decls
+        .into_iter()
+        .filter_map(|decl| {
+            let addr = decl.addr?;
+            let body = decl
+                .text
+                .trim_end()
+                .strip_suffix("#pragma pack(pop)")?
+                .trim_end()
+                .strip_suffix(';')?;
+            Some((addr, body.to_string()))
+        })
+        .collect()
 }
 
 /// Emit the script for `target` from everything in `export`.

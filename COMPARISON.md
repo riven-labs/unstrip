@@ -22,7 +22,7 @@ The versions compared: GoReSym release v3.4.1 (2026-09-14) and master `fa3f0577`
 - GoReSym read neither a garble v0.18.0 build (a Go 1.27 binary, which GoReSym does not read garbled or not; see below) nor a Go 1.2 Windows build ("no valid pclntab found"); unstrip read both.
 - On the Go 1.5 and 1.6 builds GoReSym read types partly: the func and unnamed types `typelinks` lists, not the program's named structs. unstrip reads no types there. GoReSym read the types of the big-endian s390x build, which unstrip did not read before 2.2.0.
 
-The fields that differ, such as GoReSym's `chan(T)` rewrite of channel types and `Invalid` for `float64`, are listed in [docs/USAGE.md](./docs/USAGE.md#--format-goresym). unstrip leaves out `CReconstructed`, GoReSym's C declarations, so GoReSym's IDA script names the types from unstrip's output but imports no C types.
+The fields that differ, such as GoReSym's `chan(T)` rewrite of channel types and `Invalid` for `float64`, are listed in [docs/USAGE.md](./docs/USAGE.md#--format-goresym). From 2.2.0 unstrip fills `CReconstructed` too, with packed declarations that keep each field at its recorded offset; unstrip 2.1.0 and earlier left it out, so GoReSym's IDA script named the types from unstrip's output but imported no C types.
 
 ### Against GoReSym v3.4.1
 
@@ -103,7 +103,7 @@ GoReSym, gore and redress do not attach signatures to functions. GoReSym emits C
 
 - **Big-endian types, against unstrip 2.1.0 and earlier.** On mips and s390x builds GoReSym v3.4.1 read 21 of the probe program's 24 struct fields, where unstrip 2.1.0 read no types; unstrip reads them from 2.2.0. This was GoReSym's one measured lead on types.
 - **Some types from Go 1.5 and 1.6.** GoReSym's README gives "moduledata type parsing: >= Go 1.5"; on those builds it lists the func and unnamed types `typelinks` names, not the program's named structs. unstrip reads functions, files and lines from Go 1.2, and types and itabs from Go 1.7.
-- **C declarations of the types.** GoReSym's `CReconstructed`.
+- **C declarations of the types, against unstrip 2.1.0 and earlier.** GoReSym's `CReconstructed`. unstrip writes them from 2.2.0, in `--format goresym` and as a C header with `--format c`, with the padding and offsets GoReSym's leave out.
 - **History and existing workflows.** GoReSym is the tool most analyst pipelines already use; `--format goresym` exists so unstrip can stand in for it.
 - **A Go library.** gore can be imported by Go programs; unstrip's library is for Rust and Python.
 - **radare2.** redress runs inside a radare2 session.

@@ -124,6 +124,11 @@ pub struct TypeEntry {
     /// The Go declaration of a struct or interface type.
     #[serde(rename = "Reconstructed", skip_serializing_if = "String::is_empty")]
     pub reconstructed: String,
+    /// The C declaration of a struct type, packed, with each field at its
+    /// recorded offset; see [`crate::export::write_c_header`]. It parses on
+    /// its own once `;` is appended, as GoReSym's IDA script does.
+    #[serde(rename = "CReconstructed", skip_serializing_if = "String::is_empty")]
+    pub c_reconstructed: String,
 }
 
 /// `debug.BuildInfo` as GoReSym serializes it.
@@ -304,10 +309,29 @@ fn type_entries(bin: &GoBinary, md: &ModuleData) -> Option<(Vec<TypeEntry>, Vec<
     let recovered = types::recover_with_roots(bin, md, types::Mode::Focused, &roots).ok()?;
     let names = TypeNames::new(&recovered);
     let by_addr: HashMap<u64, &Type> = recovered.iter().map(|t| (t.addr, t)).collect();
-    let entries: Vec<TypeEntry> = recovered
+    let declarations = crate::export::standalone_declarations(&recovered, ps as u64);
+    let declared: HashMap<u64, (usize, &str)> = declarations
         .iter()
-        .map(|t| type_entry(t, &names, &by_addr))
+        .enumerate()
+        .map(|(idx, (addr, text))| (*addr, (idx, text.as_str())))
         .collect();
+    let mut entries: Vec<TypeEntry> = recovered
+        .iter()
+        .map(|t| {
+            let mut entry = type_entry(t, &names, &by_addr);
+            if let Some((_, text)) = declared.get(&t.addr) {
+                entry.c_reconstructed = text.to_string();
+            }
+            entry
+        })
+        .collect();
+    // GoReSym's IDA script parses CReconstructed from the last type to the
+    // first, so a struct goes after the structs that hold it by value: the
+    // declarations last, latest declared first.
+    entries.sort_by_key(|e| match declared.get(&e.va) {
+        Some((idx, _)) => (1, usize::MAX - idx),
+        None => (0, 0),
+    });
     let entry_at: HashMap<u64, &TypeEntry> = entries.iter().map(|e| (e.va, e)).collect();
 
     // GoReSym walks each itab's two types through their elements, fields,
@@ -362,6 +386,7 @@ fn type_entries(bin: &GoBinary, md: &ModuleData) -> Option<(Vec<TypeEntry>, Vec<
             c_name: String::new(),
             kind: "Interface",
             reconstructed: String::new(),
+            c_reconstructed: String::new(),
         });
     }
     Some((entries, interfaces))
@@ -398,6 +423,7 @@ fn type_entry(t: &Type, names: &TypeNames<'_>, by_addr: &HashMap<u64, &Type>) ->
         c_name: c_name(t, by_addr, 0),
         kind: kind_name(t.kind),
         reconstructed,
+        c_reconstructed: String::new(),
     }
 }
 

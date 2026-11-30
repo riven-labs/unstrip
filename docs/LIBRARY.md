@@ -156,4 +156,5 @@ Inside unstrip, `funcsig::with_sources` merges the reflection and table signatur
 | `--xref-readers`, `--xref-writers`, itab reachability | `dataxref::code_references`, `dataxref::referenced_itabs` |
 | `--data-at` | `dataview::inspect` |
 | `--format ida`, `ghidra`, `binja` | `export::write` |
+| `--format c` | `export::write_c_header` |
 | `--symbols-as` | `rewrite::write_symbols_as_elf`, `rewrite::write_symbols_as_pe` |

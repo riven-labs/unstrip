@@ -20,6 +20,8 @@ pub(super) enum Dialect {
     Ghidra,
     Ida,
     BinaryNinja,
+    /// A C11 compiler, with `<stdint.h>` and `<stdbool.h>`.
+    C,
 }
 
 impl Dialect {
@@ -55,6 +57,12 @@ pub(super) struct Decl {
     pub text: String,
     /// The size the runtime recorded, which the parsed type must have.
     pub size: u64,
+    /// The type descriptor it declares. None for the builtins and for the
+    /// result tuples of prototypes.
+    pub addr: Option<u64>,
+    /// Each declared field that is not padding: its C name and the offset
+    /// the runtime recorded.
+    pub fields: Vec<(String, u64)>,
 }
 
 /// A C type expression: `base` then the declarator name then `dims`, as in
@@ -117,6 +125,9 @@ pub(super) struct CTypes<'a> {
     /// Structs whose declaration has been emitted, so a by-value use parses.
     done: HashSet<u64>,
     taken: HashSet<String>,
+    /// Spell the builtins out as anonymous structs instead of declaring them,
+    /// so each declaration parses on its own.
+    inline_builtins: bool,
 }
 
 impl<'a> CTypes<'a> {
@@ -151,7 +162,15 @@ impl<'a> CTypes<'a> {
             dialect,
             done: HashSet::new(),
             taken,
+            inline_builtins: false,
         }
+    }
+
+    /// Declarations that stand alone: no `GoString` and the like, which a
+    /// consumer that parses one declaration at a time does not have.
+    pub fn with_inline_builtins(mut self) -> CTypes<'a> {
+        self.inline_builtins = true;
+        self
     }
 
     pub fn get(&self, addr: u64) -> Option<&'a Type> {
@@ -172,66 +191,85 @@ impl<'a> CTypes<'a> {
     /// Every declaration: the builtins, then each recovered struct after the
     /// structs it holds by value.
     pub fn declarations(&mut self, types: &[Type]) -> Vec<Decl> {
+        self.declarations_of(types.iter().map(|t| t.addr))
+    }
+
+    /// [`CTypes::declarations`] for the structs at `addrs` and the structs
+    /// they hold by value.
+    pub fn declarations_of(&mut self, addrs: impl IntoIterator<Item = u64>) -> Vec<Decl> {
         let mut decls = self.builtins();
         let mut visiting = HashSet::new();
-        for t in types {
-            self.declare_struct(t.addr, &mut visiting, &mut decls, 0);
+        for addr in addrs {
+            self.declare_struct(addr, &mut visiting, &mut decls, 0);
         }
         decls
     }
 
     fn builtins(&mut self) -> Vec<Decl> {
+        if self.inline_builtins {
+            return Vec::new();
+        }
+        BUILTINS
+            .iter()
+            .map(|&name| {
+                let (go_name, fields, size) = self.builtin(name);
+                Decl {
+                    name: name.to_string(),
+                    go_name: go_name.to_string(),
+                    text: packed(name, &fields),
+                    size,
+                    addr: None,
+                    fields: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    /// The Go name, C fields and size of one of [`BUILTINS`].
+    fn builtin(&self, name: &str) -> (&'static str, Vec<String>, u64) {
         let int = self.dialect.int(self.pointer_size, true);
         let byte = self.dialect.int(1, false);
         let ps = self.pointer_size;
-        let builtin = |name: &str, go_name: &str, fields: &[String], size: u64| Decl {
-            name: name.to_string(),
-            go_name: go_name.to_string(),
-            text: packed(name, fields),
-            size,
-        };
-        vec![
-            builtin(
-                "GoString",
+        let fields = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        match name {
+            "GoString" => (
                 "string",
-                &[format!("{byte} *str"), format!("{int} len")],
+                vec![format!("{byte} *str"), format!("{int} len")],
                 2 * ps,
             ),
-            builtin(
-                "GoSlice",
+            "GoSlice" => (
                 "[]T",
-                &[
+                vec![
                     "void *array".to_string(),
                     format!("{int} len"),
                     format!("{int} cap"),
                 ],
                 3 * ps,
             ),
-            builtin(
-                "GoIface",
+            "GoIface" => (
                 "interface { ... }",
-                &["void *tab".to_string(), "void *data".to_string()],
+                fields(&["void *tab", "void *data"]),
                 2 * ps,
             ),
-            builtin(
-                "GoEface",
+            "GoEface" => (
                 "interface {}",
-                &["void *_type".to_string(), "void *data".to_string()],
+                fields(&["void *_type", "void *data"]),
                 2 * ps,
             ),
-            builtin(
-                "GoComplex64",
-                "complex64",
-                &["float real".to_string(), "float imag".to_string()],
-                8,
-            ),
-            builtin(
-                "GoComplex128",
-                "complex128",
-                &["double real".to_string(), "double imag".to_string()],
-                16,
-            ),
-        ]
+            "GoComplex64" => ("complex64", fields(&["float real", "float imag"]), 8),
+            _ => ("complex128", fields(&["double real", "double imag"]), 16),
+        }
+    }
+
+    /// How a field names one of [`BUILTINS`]: by its tag, or spelled out as
+    /// an anonymous struct when the declarations must stand alone.
+    fn builtin_type(&self, name: &str) -> CType {
+        if !self.inline_builtins {
+            return CType::scalar(format!("struct {name}"));
+        }
+        let (_, fields, _) = self.builtin(name);
+        let body: Vec<String> = fields.iter().map(|f| format!("{f};")).collect();
+        CType::scalar(format!("struct {{ {} }}", body.join(" ")))
     }
 
     /// Emit the struct at `addr` once its by-value dependencies are out.
@@ -264,6 +302,7 @@ impl<'a> CTypes<'a> {
         let tag = self.tags[&addr].clone();
         let mut lines = Vec::new();
         let mut names: HashSet<String> = HashSet::new();
+        let mut placed: Vec<(String, u64)> = Vec::new();
         let mut next_offset = 0u64;
         for (idx, field) in fields.iter().enumerate() {
             let field_type = self.get(field.typ);
@@ -305,6 +344,7 @@ impl<'a> CTypes<'a> {
                 name.push('_');
             }
             lines.push(ctype.declare(&name));
+            placed.push((name, field.offset));
             next_offset = field.offset + size;
         }
         if next_offset < t.size {
@@ -316,6 +356,8 @@ impl<'a> CTypes<'a> {
             name: tag,
             go_name: t.name.clone(),
             size: t.size,
+            addr: Some(addr),
+            fields: placed,
         });
         self.done.insert(addr);
     }
@@ -365,15 +407,15 @@ impl<'a> CTypes<'a> {
             KindName::Uint | KindName::Uintptr => int(ps, false),
             KindName::Float32 => Some(CType::scalar("float")),
             KindName::Float64 => Some(CType::scalar("double")),
-            KindName::Complex64 => Some(CType::scalar("struct GoComplex64")),
-            KindName::Complex128 => Some(CType::scalar("struct GoComplex128")),
-            KindName::String => Some(CType::scalar("struct GoString")),
-            KindName::Slice => Some(CType::scalar("struct GoSlice")),
+            KindName::Complex64 => Some(self.builtin_type("GoComplex64")),
+            KindName::Complex128 => Some(self.builtin_type("GoComplex128")),
+            KindName::String => Some(self.builtin_type("GoString")),
+            KindName::Slice => Some(self.builtin_type("GoSlice")),
             KindName::Interface => match &t.kind_data {
                 KindData::Interface { methods } if methods.is_empty() => {
-                    Some(CType::scalar("struct GoEface"))
+                    Some(self.builtin_type("GoEface"))
                 }
-                _ => Some(CType::scalar("struct GoIface")),
+                _ => Some(self.builtin_type("GoIface")),
             },
             KindName::Pointer => {
                 let pointee = match &t.kind_data {
