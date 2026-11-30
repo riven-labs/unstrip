@@ -152,6 +152,10 @@ pub struct GoBinary {
     pub pclntab_offset: usize,
     pub pclntab_size: usize,
     pub pclntab_addr: u64,
+    /// The address a Go 1.18 or later function table with a zero textStart is
+    /// read from: `moduledata.text` (`runtime.text`) when the moduledata is
+    /// found and agrees with the table, otherwise the start of the first text
+    /// section. The two differ when an external linker put C code first.
     pub text_addr: u64,
 }
 
@@ -1126,9 +1130,18 @@ fn finish(bytes: Vec<u8>, d: Described) -> Result<GoBinary> {
     // puts `.text`: it reserves the first 0x1000 bytes of the file for the ELF
     // headers (ELFRESERVE in cmd/link) and starts `.text` right after, in the
     // segment that maps those headers. Otherwise keep the segment base.
-    if d.stripped_sections {
+    //
+    // With a section table the text section's start is `runtime.text` only
+    // when Go's own linker laid out the file. An external linker (cgo, the
+    // default for cgo on Windows) can put C code in front of `runtime.text` in
+    // the same section, and a zero `textStart` would then put every function
+    // short by the size of that code. So a table read relative to `text_addr`
+    // moves to `moduledata.text` too, when the moduledata agrees with it.
+    let first_entry = relative_first_entry(&bin);
+    if d.stripped_sections || first_entry.is_some() {
         match crate::moduledata::ModuleData::locate(&bin) {
-            Ok(md) if md.text != 0 => bin.text_addr = md.text,
+            Ok(md) if runtime_text_agrees(&bin, &md, first_entry) => bin.text_addr = md.text,
+            _ if !d.stripped_sections => (),
             _ => {
                 const ELF_RESERVE: usize = 0x1000;
                 let header_text = bin.sections.iter().find(|s| {
@@ -1145,6 +1158,34 @@ fn finish(bytes: Vec<u8>, d: Described) -> Result<GoBinary> {
     }
 
     Ok(bin)
+}
+
+/// The first function's offset from `bin.text_addr`, when the function table
+/// is read relative to it (a Go 1.18 or later table with a zero textStart).
+fn relative_first_entry(bin: &GoBinary) -> Option<u64> {
+    let pcln = crate::pclntab::Pclntab::parse(bin).ok()?;
+    if !pcln.text_start_from_binary() {
+        return None;
+    }
+    pcln.functab_addr(0)?.checked_sub(bin.text_addr)
+}
+
+/// Whether `md.text` is where the function table starts: it lies in a text
+/// section, and when the table is read relative to the text start, its first
+/// entry measured from `md.text` is `md.minpc`, which the runtime records as
+/// an absolute address.
+fn runtime_text_agrees(
+    bin: &GoBinary,
+    md: &crate::moduledata::ModuleData,
+    first_entry: Option<u64>,
+) -> bool {
+    if md.text == 0 {
+        return false;
+    }
+    let in_text = bin
+        .section_for_addr(md.text)
+        .is_some_and(|s| s.kind == SectionKind::Text);
+    in_text && first_entry.is_none_or(|off| md.text.checked_add(off) == Some(md.minpc))
 }
 
 #[cfg(test)]

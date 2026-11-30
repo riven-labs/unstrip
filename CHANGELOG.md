@@ -304,6 +304,21 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- Every function address was wrong on a Go 1.26 or later binary whose
+  external linker (cgo) put C code in front of the Go code: the pclntab
+  header leaves its text start zero there, and the table was read from the
+  start of the text section instead of `runtime.text`. On a Go 1.26.2
+  windows/amd64 cgo build all 10,273 functions came out 0x540 bytes low,
+  and everything that uses addresses inherited it: the listing, `--addr`,
+  `--xrefs`, literal uses, `--symbols-as` and the scripts. The table is
+  read from `moduledata.text`, as the runtime does, when the moduledata
+  agrees with it (its first entry measured from there is
+  `moduledata.minpc`); `GoBinary::text_addr` holds that address. A test
+  checks the entry of `runtime.goexit` against the instructions its
+  assembly declares on every fixture, and another builds the external
+  linker's layout (text section starting before `runtime.text`, zero text
+  start) from ELF, PE and Mach-O fixtures, since no C toolchain is needed
+  for that. On 25 other real Go programs the addresses are unchanged.
 - An interface that holds another package's unexported method lost that
   package's qualifier when `types::TypeNames` rebuilt its name
   (`interface { l6YEa0_I.i4PgAHAjW(...) }` came out without `l6YEa0_I.`).

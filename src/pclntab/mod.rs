@@ -81,6 +81,9 @@ pub struct Pclntab<'a> {
     ptrsize: u8,
     nfunc: u64,
     text_start: u64,
+    /// True when the function table is relative to `GoBinary::text_addr`
+    /// because the header's textStart was zero.
+    text_start_from_binary: bool,
 
     funcname_off: usize,
     cu_off: usize,
@@ -315,11 +318,15 @@ impl<'a> Pclntab<'a> {
 
         // textStart in the header is the runtime-resolved VA. Windows builds and
         // Go 1.26+ store zero (the runtime takes the base from moduledata), so fall
-        // back to the .text section address from the container. That anchor is
-        // only right for the container's own table: GoBinary::parse refuses a
-        // scanned table that belongs to an embedded image. Only meaningful for
-        // Modern; older functab entries are absolute, so text_start stays 0 there.
-        let text_start = if layout == Layout::Modern && text_start == 0 {
+        // back to `bin.text_addr`. GoBinary::parse sets that to `moduledata.text`
+        // where it differs from the text section's start, as it does under cgo,
+        // where an external linker puts C code in front of the Go code. That
+        // anchor is only right for the container's own table: GoBinary::parse
+        // refuses a scanned table that belongs to an embedded image. Only
+        // meaningful for Modern; older functab entries are absolute, so
+        // text_start stays 0 there.
+        let text_start_from_binary = layout == Layout::Modern && text_start == 0;
+        let text_start = if text_start_from_binary {
             bin.text_addr
         } else {
             text_start
@@ -335,6 +342,7 @@ impl<'a> Pclntab<'a> {
             ptrsize,
             nfunc,
             text_start,
+            text_start_from_binary,
             funcname_off,
             cu_off,
             filetab_off,
@@ -720,6 +728,13 @@ impl<'a> Pclntab<'a> {
 
     pub fn text_start(&self) -> u64 {
         self.text_start
+    }
+
+    /// Whether the function table is read relative to
+    /// [`GoBinary::text_addr`]: a Go 1.18 or later table whose header leaves
+    /// textStart zero, as Go 1.26 and later and Windows builds do.
+    pub(crate) fn text_start_from_binary(&self) -> bool {
+        self.text_start_from_binary
     }
 
     pub fn ptrsize(&self) -> u8 {
