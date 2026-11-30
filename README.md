@@ -95,6 +95,7 @@ $ unstrip featureset --format ghidra > apply.py
 | Function pairing between two builds | `--diff` | all read | code passes on amd64, arm64, 386 |
 | The program's own code apart from its dependencies | `--own` | by module 1.13 to 1.27; package `main` on all | any |
 | Struct types as a C header | `--format c` | 1.7 to 1.27 | any |
+| A hash of the program's own source, equal across architectures | `--fingerprint` | 1.2 to 1.27 | any |
 
 "Any" means the table is read whatever the architecture; the integration tests cover amd64, arm64 and 386, and the function tables also read on 32-bit arm and s390x builds. [docs/USAGE.md](./docs/USAGE.md) says for each mode what it was checked against: `reflect` for types, the runtime and DWARF for inlined frames, DWARF for the standard library signatures, the compiler's own output for string literals, and `go tool objdump` for the code scanners.
 

@@ -238,6 +238,23 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- Breaking for stored hashes: `--fingerprint` hashes what the program's
+  own source fixes (scheme `portable-v1`): its main module and dependency
+  modules, the names of its own functions, the shapes of its own named
+  types without sizes or offsets, and the itabs of its own types. One
+  source hashes alike for every target: the 16 Go 1.26.8 builds of a test
+  program (linux 386, amd64, arm, arm64, mips, ppc64le, riscv64, s390x;
+  windows 386, amd64, arm64; darwin amd64, arm64; PIE; `-trimpath`) give
+  one hash, and so do its 6 Go 1.27.1 builds and each group of the
+  repository's fixtures. Across Go releases it changes where the compiler
+  names the program's code differently (Go 1.22 to 1.27 share one hash);
+  garble builds hash alike only with the same `-seed`. The literals the
+  program's own functions use get their own hash, `literals_sha256`, kept
+  out of the main one since the scanner reads amd64, arm64 and 386 only.
+  2.1 hashed names against a fixed list of standard library prefixes,
+  which let architecture-specific symbols in. Library:
+  `fingerprint::portable`, `fingerprint::Portable`; `fingerprint::compute`
+  keeps the old hash.
 - Breaking for scripts: every `--format json` document is an object that
   starts with `schema_version` (now 1), which goes up when a field is
   removed, renamed or changes type or meaning, or a document changes shape.

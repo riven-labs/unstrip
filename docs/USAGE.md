@@ -283,7 +283,42 @@ The table holds what reflection reads: mostly types, struct fields and the metho
 
 ### `--fingerprint`
 
-A SHA-256 over the user-package surface: functions, types, itabs and dependencies. The `featureset` build above, a build of the same source without `-trimpath` and `-s -w`, and the testdata fixture built from another checkout all hash to `48fac235...`; a build with another Go release hashes differently. `--behavioral` hashes only the standard library interface counts `--info` prints, which clusters coarsely; garble renames the interfaces, so a garbled build does not hash like its plain build.
+A SHA-256 of what the program's own source fixes, equal for the same source built for any architecture and operating system, with or without `-s -w`, `-trimpath` or PIE. It clusters one family across amd64, arm64, 386 and the rest.
+
+```
+$ unstrip beacon.linux-arm64.stripped --fingerprint
+e078529a91210d527ad4bca3147185717617fb74a1e915b40b37a1db39dea507
+  scheme:         portable-v1
+  main module:    beacon
+  own code:       the main module
+  modules:        0
+  functions:      13
+  types:          5
+  itabs:          2
+  literals:       11 (15f9b4d1ee74a6e6dad80511667f9c424357ab8064dce3349759ce0485425df2, not in the hash above)
+```
+
+What goes into the hash (`portable-v1`), each list sorted, one line per item:
+
+- the main module path, and each dependency module as `path@version`, from the build info;
+- the name of every function of the program's own code, as [`--own`](#output) decides it (package `main` and the main module's packages), closures and wrappers included;
+- the shape of every named type of the program's own code: name, kind, each field's name, Go type and tag, each interface method with its signature, and its method names. Sizes and offsets stay out: `int` and pointers are 4 bytes on 386 and 8 on amd64;
+- every itab whose interface or concrete type is the program's own, as `interface => concrete`.
+
+Addresses, sizes, file paths, the Go release, the standard library and the dependencies' own code stay out. What changes the hash: a renamed, added or removed function, type, field, method or interface implementation of the program's own code; a different dependency version; code built only for some targets (a file with a build constraint, a dependency imported on one OS); a Go release that names compiler-generated code differently; garble.
+
+The literals the program's own functions use are hashed apart, as `literals` (text in JSON: `literals_sha256`). They are not in the main hash: the scanner reads amd64, arm64 and 386 code only (elsewhere it says `not scanned`), and finds a few more or fewer literals on one target than on another.
+
+Measured on the 56 builds of one test program in the GoReSym comparison (see [COMPARISON.md](../COMPARISON.md)) and the fixtures:
+
+- One Go release, every target, one hash. The 16 Go 1.26.8 builds (linux 386, amd64, arm, arm64, mips, ppc64le, riscv64 and s390x; windows 386, amd64 and arm64; darwin amd64 and arm64; linux and windows PIE; `-trimpath`) and the 6 Go 1.27.1 builds (linux 386, amd64 and arm64, windows 386 and amd64, darwin arm64) all give the same hash. So do the Go 1.10 windows 386 and amd64 builds, the Go 1.15 linux amd64 and arm64 and windows 386 builds, and the Go 1.20 linux amd64 and windows 386 builds. In the repository's fixtures, `beacon` (Go 1.24: linux amd64, arm64, amd64 PIE and 386 PIE, windows amd64, darwin arm64, unstripped), `featureset` (386, mips, s390x, windows 386 and amd64), `typeid` and `spawns` each give one hash; a test pins it.
+- Across Go releases the hash follows how the compiler names the program's code, and the groups are: Go 1.22 to 1.27; 1.20 and 1.21; 1.18; 1.17; 1.13 to 1.16; 1.7 to 1.12; 1.5 and 1.6; 1.2 to 1.4. Between them: Go 1.22 renamed the wrappers of `go` and `defer` statements from `.funcN` to `.gowrapN` and `.deferwrapN`; Go 1.18 named them `.funcN` where 1.17 wrote `·dwrap·N`, and spelled a generic type with shape names (`main.Pair[go.shape.string_0,go.shape.int_1]`) where 1.20 writes `main.Pair[string,int]`; Go 1.13 started writing the build info, and so the main module; types are read from Go 1.7. The test program also compiles a file with generics only from Go 1.18.
+- garble: with one `-seed`, builds for linux amd64, arm64 and 386 of `testdata/spawns.go` (garble v0.18.0, Go 1.27.1) give one hash, and another seed another. Without `-seed`, garble hashes names differently for each target, so each target gives its own hash: 4 targets, 4 hashes on the comparison's garble builds.
+- 21 real Go malware samples gave 21 different hashes, the three pairs that share a family label included. In the one pair looked at, the two builds have different main module names and different function counts.
+
+`--format json` gives `sha256`, `scheme`, `main_module`, `basis` (`module_list` or `main_package_only`), `modules`, `functions`, `types`, `itabs`, `literals_sha256` and `literals`. unstrip 2.1 and earlier hashed names and dependencies with a fixed list of standard library prefixes, which let architecture-specific symbols in; those hashes differ from these. `fingerprint::compute` in the library still gives that one.
+
+`--behavioral` hashes only the standard library interface counts `--info` prints, which clusters coarsely; garble renames the interfaces, so a garbled build does not hash like its plain build.
 
 ### `--goroutines`
 
@@ -310,13 +345,13 @@ $ unstrip spawns.linux-amd64.stripped --goroutines
 A target is found two ways.
 
 - A static funcval loaded right before the call is read directly (`go tick()` above, line 57).
-- Most `go` and `defer` statements build their funcval as a closure on the heap: the code stores the entry of a wrapper or function literal into the closure's first word, then passes the closure. From Go 1.21 the compiler names that wrapper `.gowrapN` or `.deferwrapN`; Go 1.17 to 1.20 name it `.funcN`, like any literal. Such a site resolves (`wrapper` in JSON) only when the binary proves it: the spawning function stores the entry of a closure or wrapper whose name makes it a child of a function at the call site (the physical function or one it inlined), and that closure's first line is the call's line. The stores since the previous `go` or `defer` call decide; when the compiler moved the closure's construction out of line, the whole function's stores decide, but only if the site is the only one of its kind on its line and exactly one candidate fits.
+- Most `go` and `defer` statements build their funcval as a closure on the heap: the code stores the entry of a wrapper or function literal into the closure's first word, then passes the closure. From Go 1.22 the compiler names that wrapper `.gowrapN` or `.deferwrapN`; Go 1.18 to 1.21 name it `.funcN`, like any literal, and Go 1.17 `·dwrap·N`. Such a site resolves (`wrapper` in JSON) only when the binary proves it: the spawning function stores the entry of a closure or wrapper whose name makes it a child of a function at the call site (the physical function or one it inlined), and that closure's first line is the call's line. The stores since the previous `go` or `defer` call decide; when the compiler moved the closure's construction out of line, the whole function's stores decide, but only if the site is the only one of its kind on its line and exactly one candidate fits.
 
-For a `.gowrapN` or `.deferwrapN` target, `calls` names the function the statement runs: the one function outside the runtime the wrapper calls directly, or, when the wrapper calls through a function value and the statement built one literal, that literal (`go func(n int) {...}(3)`, line 49). Nothing is named when the statement's callee was inlined into the wrapper, since the calls left are the callee's own, or when the inline tree is not read. A `.funcN` target names nothing further: the name does not tell a Go 1.20 wrapper from a literal.
+For a `.gowrapN`, `.deferwrapN` or `·dwrap·N` target, `calls` names the function the statement runs: the one function outside the runtime the wrapper calls directly, or, when the wrapper calls through a function value and the statement built one literal, that literal (`go func(n int) {...}(3)`, line 49). Nothing is named when the statement's callee was inlined into the wrapper, since the calls left are the callee's own, or when the inline tree is not read. A `.funcN` target names nothing further: the name does not tell a Go 1.18 to 1.21 wrapper from a literal.
 
 An unresolved site still gives the call's file and line. On 386 the funcval is the spawner's last stack argument, and a `LEAL` of a static funcval stored to that slot in the same block resolves.
 
-Checked against `go tool objdump` of the unstripped twins: on Go 1.26 builds of `testdata/spawns.go` for linux amd64, arm64 and 386 and windows amd64 every statement of the program resolves to the wrapper or literal objdump shows stored into its closure, and on its Go 1.20 build to the `.funcN` wrapper. On a Go 1.24 linux/amd64 build of `testdata/beacon` 39 of 70 sites resolve, from 4, and each of the 13 `calls` names was the call its `go` or `defer` statement makes in the Go source; `featureset` goes from 3 of 12 to 7. On linux and windows 386 builds of a small `net/http` server with Go 1.15, 1.20 and 1.26, every call site and every static funcval target matched `go tool objdump`.
+Checked against `go tool objdump` of the unstripped twins: on Go 1.26 builds of `testdata/spawns.go` for linux amd64, arm64 and 386 and windows amd64 every statement of the program resolves to the wrapper or literal objdump shows stored into its closure, on its Go 1.20 and 1.21 builds to the `.funcN` wrapper, and on its Go 1.17 build to the `·dwrap·N` wrapper with the call it makes. On a Go 1.24 linux/amd64 build of `testdata/beacon` 39 of 70 sites resolve, from 4, and each of the 13 `calls` names was the call its `go` or `defer` statement makes in the Go source; `featureset` goes from 3 of 12 to 7. On linux and windows 386 builds of a small `net/http` server with Go 1.15, 1.20 and 1.26, every call site and every static funcval target matched `go tool objdump`.
 
 `--goroutines-show resolved` or `unresolved` filters by resolution. `--format json` gives each site's `resolution` (`resolved`, `wrapper`, `no-lea-pattern`, `funcval-unmapped`), `target_addr`, `target_name`, `wrapped_addr`, `wrapped_name`, and the frames as `location`. amd64, arm64 and 386.
 

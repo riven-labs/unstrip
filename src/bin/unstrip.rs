@@ -58,7 +58,8 @@ struct Args {
     #[arg(long, help_heading = "Analysis modes")]
     reflect_names: bool,
 
-    /// Stable structural hash for clustering recompiles.
+    /// A hash of the program's own names, type shapes and modules, equal for
+    /// the same source built for any architecture.
     #[arg(long, help_heading = "Analysis modes")]
     fingerprint: bool,
 
@@ -952,29 +953,38 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 f => return Err(format!("--fingerprint does not support --format {:?}", f).into()),
             }
         } else {
-            let fp = unstrip::fingerprint::compute(&bin, &pcln)?;
+            let fp = unstrip::fingerprint::portable(&bin, &pcln)?;
             match args.format {
                 OutFormat::Json => {
                     write_json(&mut out, &fp)?;
                 }
                 OutFormat::Text => {
+                    let basis = match fp.basis {
+                        unstrip::origin::Basis::ModuleList => "the main module",
+                        _ => "package main (no main module in the build info)",
+                    };
                     writeln!(out, "{}", fp.sha256)?;
+                    writeln!(out, "  scheme:         {}", fp.scheme)?;
                     writeln!(
                         out,
                         "  main module:    {}",
-                        fp.components
-                            .main_module_path
-                            .as_deref()
-                            .unwrap_or("(none)")
+                        fp.main_module.as_deref().unwrap_or("(none)")
                     )?;
-                    writeln!(
-                        out,
-                        "  user functions: {}",
-                        fp.components.user_function_count
-                    )?;
-                    writeln!(out, "  user types:     {}", fp.components.user_type_count)?;
-                    writeln!(out, "  itabs:          {}", fp.itab_count)?;
-                    writeln!(out, "  deps:           {}", fp.dep_count)?;
+                    writeln!(out, "  own code:       {basis}")?;
+                    writeln!(out, "  modules:        {}", fp.modules.len())?;
+                    writeln!(out, "  functions:      {}", fp.functions)?;
+                    writeln!(out, "  types:          {}", fp.types)?;
+                    writeln!(out, "  itabs:          {}", fp.itabs)?;
+                    match &fp.literals_sha256 {
+                        Some(hash) => writeln!(
+                            out,
+                            "  literals:       {} ({hash}, not in the hash above)",
+                            fp.literals
+                        )?,
+                        None => {
+                            writeln!(out, "  literals:       not scanned on this architecture")?
+                        }
+                    }
                 }
                 f => return Err(format!("--fingerprint does not support --format {:?}", f).into()),
             }
