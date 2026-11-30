@@ -20,7 +20,8 @@ struct Report<'a> {
     arch: &'a str,
     pclntab_offset: usize,
     pclntab_size: usize,
-    text_start: u64,
+    /// None on a Go 1.2 to 1.17 table, which has no text start.
+    text_start: Option<u64>,
     function_count: usize,
     functions: Vec<FunctionView<'a>>,
 }
@@ -118,7 +119,7 @@ pub fn write_function_list<W: Write>(
                 arch: bin.arch.as_str(),
                 pclntab_offset: bin.pclntab_offset,
                 pclntab_size: bin.pclntab_size,
-                text_start: pcln.text_start(),
+                text_start: pcln.text_base(),
                 function_count: functions.len(),
                 functions: views,
             };
@@ -308,7 +309,13 @@ fn write_layout<W: Write>(w: &mut W, bin: &GoBinary, pcln: &Pclntab<'_>) -> io::
         bin.pclntab_offset, size_kb,
     )?;
     writeln!(w, "functions:     {}", pcln.nfunc())?;
-    writeln!(w, "text start:    0x{:016x}", pcln.text_start())?;
+    match pcln.text_base() {
+        Some(base) => writeln!(w, "text start:    0x{base:016x}")?,
+        None => writeln!(
+            w,
+            "text start:    n/a (a Go 1.2 to 1.17 table holds absolute entries)"
+        )?,
+    }
     writeln!(w, "ptr size:      {}", pcln.ptrsize())?;
     writeln!(w, "quantum:       {}", pcln.quantum())?;
     Ok(())

@@ -249,7 +249,7 @@ class Info:
     pclntab_offset: int
     pclntab_size: int
     pclntab_addr: int
-    text_start: int
+    text_start: int | None  # None on Go 1.2 to 1.17, whose table has none
     quantum: int
     function_count: int
     magic_is_official: bool

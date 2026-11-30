@@ -110,7 +110,7 @@ file:          1200276 bytes, entropy 8.00 bits/byte
 
 Checked against `go version -m` and `go tool buildid` (Go 1.26.8) on 33 builds of one program: Go 1.13 to 1.26 for linux amd64, arm64 and 386 and windows amd64, a build with `CGO_ENABLED=1`, one from a modified tree, and a garble v0.18.0 build. Every field matched, and the garble verdict was the one `--detect-garble` gave.
 
-`--format json` gives the same fields: `go_version`, `build_id`, `main_module`, `goos`, `goarch`, `platform_from` (`build_info`, `entry_point` or `container`), `cgo_enabled`, `vcs`, and `garble`, the object `--detect-garble --format json` prints. For a file without Go metadata it prints `reason`, `detail`, `container`, `arch`, `file_size`, `file_entropy` and `packer`.
+`--format json` gives the same fields: `go_version`, `build_id`, `main_module`, `goos`, `goarch`, `platform_from` (`build_info`, `entry_point` or `container`), `cgo_enabled`, `vcs`, and `garble`, the object `--detect-garble --format json` prints, then the layout: `text_start` and the rest. A Go 1.2 to 1.17 pclntab has no text start (its entries are absolute addresses), so there `text start` reads `n/a` and `text_start` is `null`, here and in the listing's JSON. For a file without Go metadata it prints `reason`, `detail`, `container`, `arch`, `file_size`, `file_entropy` and `packer`.
 
 ### `--buildinfo`
 

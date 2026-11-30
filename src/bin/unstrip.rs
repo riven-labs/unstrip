@@ -662,7 +662,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     "pclntab_offset": bin.pclntab_offset,
                     "pclntab_size": bin.pclntab_size,
                     "pclntab_addr": bin.pclntab_addr,
-                    "text_start": pcln.text_start(),
+                    "text_start": pcln.text_base(),
                     "ptr_size": pcln.ptrsize(),
                     "quantum": pcln.quantum(),
                     "functions": pcln.nfunc(),

@@ -726,8 +726,22 @@ impl<'a> Pclntab<'a> {
         names
     }
 
+    /// The address the function table's entries are offsets from, and 0 on a
+    /// Go 1.2 to 1.17 table, whose entries are absolute addresses.
+    /// [`Pclntab::text_base`] says which.
     pub fn text_start(&self) -> u64 {
         self.text_start
+    }
+
+    /// The text start a Go 1.18 or later table's entries are offsets from:
+    /// the header's `textStart`, or `moduledata.text` where the header leaves
+    /// it zero. None on a Go 1.2 to 1.17 table, whose header has no such
+    /// field.
+    pub fn text_base(&self) -> Option<u64> {
+        match self.layout {
+            Layout::Modern => Some(self.text_start),
+            Layout::Pre118 | Layout::Go12 => None,
+        }
     }
 
     /// Whether the function table is read relative to

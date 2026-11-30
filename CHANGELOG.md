@@ -347,6 +347,11 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- `--info` printed `text start: 0x0000000000000000` for every Go 1.2 to
+  1.17 binary, whose pclntab header has no text start. It prints `n/a`
+  there, and `text_start` is `null` in the JSON of `--info` and of the
+  listing (`None` in the Python package's `Info`). `Pclntab::text_base`
+  gives the value with that distinction; `text_start` still returns 0 there.
 - Every function address was wrong on a Go 1.26 or later binary whose
   external linker (cgo) put C code in front of the Go code: the pclntab
   header leaves its text start zero there, and the table was read from the

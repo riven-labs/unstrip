@@ -464,7 +464,7 @@ pub(crate) struct Info {
     #[pyo3(get)]
     pclntab_addr: u64,
     #[pyo3(get)]
-    text_start: u64,
+    text_start: Option<u64>,
     #[pyo3(get)]
     quantum: usize,
     #[pyo3(get)]
@@ -546,7 +546,7 @@ impl Info {
             pclntab_offset: bin.pclntab_offset,
             pclntab_size: bin.pclntab_size,
             pclntab_addr: bin.pclntab_addr,
-            text_start: pcln.text_start(),
+            text_start: pcln.text_base(),
             quantum: usize::from(pcln.quantum()),
             function_count: pcln.nfunc() as usize,
             magic_is_official: pcln.magic_is_official(),
