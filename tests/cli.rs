@@ -57,3 +57,32 @@ fn text_start_is_given_only_where_the_table_has_one() {
         assert_eq!(json["text_start"].is_null(), !has_one, "{name}");
     }
 }
+
+#[test]
+fn a_reader_that_stops_early_ends_the_run_quietly() {
+    // `unstrip x | head`: the listing of a few thousand functions overflows
+    // the pipe's buffer, so unstrip is still writing when the reader leaves.
+    use std::io::Read;
+    let Some(path) = fixture("beacon.linux-amd64.stripped") else {
+        return;
+    };
+    for format in ["text", "json"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_unstrip"))
+            .args([path.to_str().unwrap(), "--format", format])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut stdout = child.stdout.take().unwrap();
+        let mut head = [0u8; 256];
+        stdout.read_exact(&mut head).expect("the first bytes");
+        drop(stdout);
+        let out = child.wait_with_output().expect("wait");
+        assert!(out.status.success(), "{format}: exit {:?}", out.status);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "",
+            "{format}: nothing on stderr"
+        );
+    }
+}

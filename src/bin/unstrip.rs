@@ -440,7 +440,7 @@ fn main() -> ExitCode {
     let has_short = argv.iter().any(|a| a == "-h");
     let has_long = argv.iter().any(|a| a == "--help");
     if has_short && !has_long {
-        print!("{SHORT_HELP}");
+        let _ = io::stdout().write_all(SHORT_HELP.as_bytes());
         return ExitCode::SUCCESS;
     }
 
@@ -460,6 +460,9 @@ fn main() -> ExitCode {
     };
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
+        // The reader went away (`unstrip x | head`): stop quietly, as a
+        // program killed by SIGPIPE does, with nothing on stderr.
+        Err(e) if is_broken_pipe(&*e) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("unstrip: {e}");
             error_code
@@ -1738,6 +1741,35 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
     out.flush()?;
     Ok(())
+}
+
+/// Whether `err` is a write to a pipe whose reader has closed it, directly or
+/// inside a JSON serializer's error. Windows reports it as ERROR_NO_DATA
+/// ("The pipe is being closed"), which the standard library maps to
+/// `BrokenPipe` like EPIPE.
+fn is_broken_pipe(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source = Some(err);
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<io::Error>() {
+            if io.kind() == io::ErrorKind::BrokenPipe {
+                return true;
+            }
+            // An error wrapped with `io::Error::other` is its payload, not
+            // its source.
+            if let Some(inner) = io.get_ref() {
+                if is_broken_pipe(inner) {
+                    return true;
+                }
+            }
+        }
+        if let Some(json) = err.downcast_ref::<serde_json::Error>() {
+            if json.io_error_kind() == Some(io::ErrorKind::BrokenPipe) {
+                return true;
+            }
+        }
+        source = err.source();
+    }
+    false
 }
 
 /// Fire a one-line stderr warning when the garble assessment, the one

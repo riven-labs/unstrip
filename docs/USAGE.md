@@ -536,6 +536,8 @@ These flags only make sense alongside one of the modes above.
 - `--no-garble-warning`: suppress the warning `--info` and `--buildinfo` print on stderr when the garble heuristic's confidence is 0.9 or more. For CI that treats stderr as fatal.
 - `--no-signatures`: print no signatures, in the listing, `--addr`, `--xrefs`, JSON and the scripts. See [The function listing](#the-function-listing) for where signatures come from. `--format goresym` has no signature field and is unchanged.
 
+When the reader of stdout closes the pipe before the output ends (`unstrip x | head`), unstrip stops and exits 0 with nothing on stderr, as a program ended by SIGPIPE does.
+
 ### `--format goresym`
 
 Prints the whole binary in the JSON schema of [GoReSym](https://github.com/mandiant/GoReSym) (`ExtractMetadata` in its `main.go`, master `fa3f0577`), as `GoReSym -t -d -p` fills it: `Version`, `BuildId`, `Arch`, `OS`, `TabMeta`, `ModuleMeta`, `Types`, `Interfaces`, `BuildInfo`, `Files`, `UserFunctions`, `StdFunctions` and `Strings`, with GoReSym's field names, nesting, JSON types and four-space indent. A script or pipeline written for GoReSym output reads it, including GoReSym's IDA and Ghidra rename scripts. Add `--strings` to fill `Strings` from the literals `--strings` reports (amd64, arm64 and 386). It does not combine with the analysis modes. When the file does not read, it prints GoReSym's `{"error": "Failed to parse file: ..."}` with the reason and exits 1.

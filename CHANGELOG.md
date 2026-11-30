@@ -347,6 +347,9 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- A reader that closed stdout early (`unstrip x --format json | head`)
+  made unstrip print `The pipe is being closed. (os error 232)` on Windows,
+  or `Broken pipe` elsewhere, and exit 1. It stops quietly and exits 0.
 - `--info` printed `text start: 0x0000000000000000` for every Go 1.2 to
   1.17 binary, whose pclntab header has no text start. It prints `n/a`
   there, and `text_start` is `null` in the JSON of `--info` and of the
