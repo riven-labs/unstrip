@@ -63,6 +63,31 @@ impl Binary {
         self.bin.little_endian
     }
 
+    /// Where the program was read, None for the input file itself:
+    /// `{"kind": "embedded", "offset", "len"}` for a program inside the file,
+    /// `{"kind": "memory", "base", "base_from", "headers", "module"}` for a
+    /// memory image.
+    #[getter]
+    fn image<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let dict = PyDict::new(py);
+        match &self.bin.source {
+            unstrip::gobin::Source::Embedded { offset, len } => {
+                dict.set_item("kind", "embedded")?;
+                dict.set_item("offset", offset)?;
+                dict.set_item("len", len)?;
+            }
+            unstrip::gobin::Source::Mapped(mapped) => {
+                dict.set_item("kind", "memory")?;
+                dict.set_item("base", mapped.base)?;
+                dict.set_item("base_from", mapped.base_from.as_str())?;
+                dict.set_item("headers", mapped.headers.map(|c| c.as_str()))?;
+                dict.set_item("module", mapped.module.as_deref())?;
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(dict))
+    }
+
     /// The Go release the build info records (`go1.22.0`), or the runtime's
     /// version string when there is no build info.
     #[getter]
@@ -266,10 +291,27 @@ impl Binary {
     }
 }
 
-/// Reads the Go binary at `path`.
+/// Reads the Go binary at `path`. With nothing selected, a program the file
+/// carries is read when the file has none of its own, and a minidump gives its
+/// one Go module. `image` picks the Nth Go program the file carries (0 is the
+/// file itself) or the Nth Go module of a minidump, `offset` the program whose
+/// header starts there, and `base` reads the input as memory mapped at that
+/// address.
 #[pyfunction]
-fn open(py: Python<'_>, path: PathBuf) -> PyResult<Binary> {
-    let res = py.detach(|| GoBinary::open(&path));
+#[pyo3(signature = (path, *, image = None, offset = None, base = None))]
+fn open(
+    py: Python<'_>,
+    path: PathBuf,
+    image: Option<usize>,
+    offset: Option<usize>,
+    base: Option<u64>,
+) -> PyResult<Binary> {
+    let select = unstrip::gobin::Select {
+        image,
+        offset,
+        base,
+    };
+    let res = py.detach(|| GoBinary::open_with(&path, &select));
     match res {
         Ok(bin) => Binary::new(bin),
         Err(unstrip::Error::Io(err)) => Err(err.into()),
@@ -282,10 +324,22 @@ fn open(py: Python<'_>, path: PathBuf) -> PyResult<Binary> {
     }
 }
 
-/// Reads a Go binary from its bytes.
+/// Reads a Go binary from its bytes, as `open` does.
 #[pyfunction]
-fn parse(py: Python<'_>, data: &[u8]) -> PyResult<Binary> {
-    let res = py.detach(|| GoBinary::parse(data.to_vec()));
+#[pyo3(signature = (data, *, image = None, offset = None, base = None))]
+fn parse(
+    py: Python<'_>,
+    data: &[u8],
+    image: Option<usize>,
+    offset: Option<usize>,
+    base: Option<u64>,
+) -> PyResult<Binary> {
+    let select = unstrip::gobin::Select {
+        image,
+        offset,
+        base,
+    };
+    let res = py.detach(|| GoBinary::load(data.to_vec(), &select));
     match res {
         Ok(bin) => Binary::new(bin),
         Err(err) => Err(unreadable(data, err)),

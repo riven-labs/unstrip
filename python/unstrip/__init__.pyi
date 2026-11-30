@@ -38,11 +38,28 @@ __version__: str
 class UnstripError(Exception):
     """A file that does not read as a Go binary, or a part of one that does not read."""
 
-def open(path: str | os.PathLike[str]) -> Binary:
-    """Reads the Go binary at `path`."""
+def open(
+    path: str | os.PathLike[str],
+    *,
+    image: int | None = None,
+    offset: int | None = None,
+    base: int | None = None,
+) -> Binary:
+    """Reads the Go binary at `path`. With nothing selected, a program the file
+    carries is read when the file has none of its own, and a minidump gives its
+    one Go module. `image` picks the Nth Go program the file carries (0 is the
+    file itself) or the Nth Go module of a minidump, `offset` the program whose
+    header starts there, and `base` reads the input as memory mapped at that
+    address."""
 
-def parse(data: bytes) -> Binary:
-    """Reads a Go binary from its bytes."""
+def parse(
+    data: bytes,
+    *,
+    image: int | None = None,
+    offset: int | None = None,
+    base: int | None = None,
+) -> Binary:
+    """Reads a Go binary from its bytes, as `open` does."""
 
 def diff(old: Binary, new: Binary, *, reflect_names: bool = False) -> DiffReport:
     """Pairs the functions of `old` with those of `new`: by name, then by address,
@@ -63,6 +80,12 @@ class Binary:
     def pointer_size(self) -> int: ...
     @property
     def little_endian(self) -> bool: ...
+    @property
+    def image(self) -> dict[str, int | str | None] | None:
+        """Where the program was read, None for the input file itself:
+        `{"kind": "embedded", "offset", "len"}` for a program inside the file,
+        `{"kind": "memory", "base", "base_from", "headers", "module"}` for a
+        memory image."""
     @property
     def go_version(self) -> str | None:
         """The Go release the build info records (`go1.22.0`), or the runtime's

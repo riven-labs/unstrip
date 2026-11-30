@@ -27,6 +27,18 @@ def test_open_takes_a_path_and_parse_takes_bytes():
     assert repr(from_path).startswith("<unstrip.Binary ELF amd64 go1.26")
 
 
+
+def test_a_program_behind_junk_is_read_in_place_and_says_where():
+    program = fixture_path(METHODSET).read_bytes()
+    data = b"\0JUNK" * 100 + program
+    carried = unstrip.parse(data)
+    assert carried.image == {"kind": "embedded", "offset": 500, "len": len(program)}
+    assert carried.functions() == unstrip.parse(program).functions()
+    assert unstrip.parse(data, offset=500).functions() == carried.functions()
+    assert unstrip.parse(program).image is None
+    with pytest.raises(unstrip.UnstripError):
+        unstrip.parse(data, image=0)
+
 def test_functions_are_in_address_order_and_end_where_the_next_starts():
     functions = fixture(METHODSET).functions()
     assert len(functions) > 1000
