@@ -226,8 +226,9 @@ struct Args {
     no_signatures: bool,
 
     // ----- Rewrite the binary -----
-    /// Write a new binary with a populated symbol table (elf|pe).
-    #[arg(long, value_name = "elf|pe", help_heading = "Rewrite the binary")]
+    /// Write a new binary with a populated symbol table, in the input's own
+    /// format (ELF or PE; a different name gets a note on stderr).
+    #[arg(long, value_name = "elf|pe|macho", help_heading = "Rewrite the binary")]
     symbols_as: Option<String>,
 
     /// With --symbols-as: output path. Default: <input>.symbols.
@@ -422,7 +423,7 @@ Analysis modes  --info --buildinfo --types --itabs --strings --capabilities
                 --detect-garble --reflect-names
 Modifiers       --reflect-relabel --types-full --behavioral --show --from --to
                 --depth --strings-runs --strings-min --strings-max
-Rewrite        --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
+Rewrite         --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
 Integration     --install-plugin <ida|ghidra|binja>
                 --dispatch-resolver ghidra
                 --port-symbols <ida|ghidra|binja>
@@ -511,8 +512,29 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     if let Some(target) = &args.symbols_as {
-        if target != "elf" && target != "pe" {
-            return Err(format!("--symbols-as supports `elf` or `pe`, got {target:?}").into());
+        let asked = match target.as_str() {
+            "elf" => unstrip::gobin::Container::Elf,
+            "pe" => unstrip::gobin::Container::Pe,
+            "macho" => unstrip::gobin::Container::MachO,
+            _ => {
+                return Err(
+                    format!("--symbols-as takes `elf`, `pe` or `macho`, got {target:?}").into(),
+                )
+            }
+        };
+        // The symbol table can only be the input's own format: write that one,
+        // and say so when it is not the one named.
+        let writable = matches!(
+            bin.container,
+            unstrip::gobin::Container::Elf | unstrip::gobin::Container::Pe
+        );
+        if writable && asked != bin.container {
+            eprintln!(
+                "unstrip: the input is {}, not {}; the symbol table is written as {}",
+                bin.container.as_str(),
+                asked.as_str(),
+                bin.container.as_str()
+            );
         }
         let functions = pcln.functions()?;
         let out_path = match (&args.output, args.in_place) {
@@ -532,23 +554,25 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 p
             }
         };
-        let n = match (target.as_str(), bin.container) {
-            ("elf", unstrip::gobin::Container::Elf) => unstrip::rewrite::write_symbols_as_elf(
+        let n = match bin.container {
+            unstrip::gobin::Container::Elf => unstrip::rewrite::write_symbols_as_elf(
                 &bin,
                 &functions,
                 &out_path,
                 Some(binary_path),
             )?,
-            ("pe", unstrip::gobin::Container::Pe) => unstrip::rewrite::write_symbols_as_pe(
+            unstrip::gobin::Container::Pe => unstrip::rewrite::write_symbols_as_pe(
                 &bin,
                 &functions,
                 &out_path,
                 Some(binary_path),
             )?,
-            (t, c) => {
-                return Err(
-                    format!("--symbols-as {t} requires a matching container, got {c:?}").into(),
+            other => {
+                return Err(format!(
+                    "the input is {}, and --symbols-as writes ELF and PE symbol tables only",
+                    other.as_str()
                 )
+                .into())
             }
         };
         writeln!(out, "wrote {} symbols to {}", n, out_path.display())?;

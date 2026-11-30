@@ -573,7 +573,7 @@ Checked against GoReSym master `fa3f0577` (`GoReSym -t -d -p`, field by field) o
 
 The one mode that writes a binary. By default unstrip writes a new file next to the input; only `--in-place --yes` changes the input.
 
-### `--symbols-as <elf|pe>`
+### `--symbols-as <elf|pe|macho>`
 
 Writes a copy of the binary with a symbol table built from the recovered functions. For ELF the copy gains a `.symtab` and `.strtab`, appended with a new section header table; the program headers, code and data are left as they were, so the copy runs as the original does. `nm`, `gdb`, `objdump --syms`, `perf`, `addr2line` and eBPF stack traces read the names; `delve` does not, since it needs DWARF, which this does not write.
 
@@ -591,7 +591,7 @@ $ go tool nm beacon.symbols | grep main.
   ...
 ```
 
-For PE the copy has a COFF symbol table referenced from `IMAGE_FILE_HEADER`, which `dumpbin /symbols` and WinDbg read. ELF input must be little-endian ELF64; ELF32 (386, arm), big-endian ELF and Mach-O are refused. Pass the format that matches the input.
+For PE the copy has a COFF symbol table referenced from `IMAGE_FILE_HEADER`, which `dumpbin /symbols` and WinDbg read. ELF input must be little-endian ELF64; ELF32 (386, arm), big-endian ELF and Mach-O are refused. The table is always written in the input's own format: given `elf` for a PE file, or `pe` for an ELF file, unstrip writes the format it detected and says so on stderr (`the input is PE, not ELF; the symbol table is written as PE`). `macho`, or any name for a Mach-O input, is refused with that reason.
 
 - `-o, --output <PATH>`: where to write. Default: `<input>.symbols` next to the input.
 - `--in-place`: overwrite the input. Refuses to run without `--yes`. Mutually exclusive with `--output`.

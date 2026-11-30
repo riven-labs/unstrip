@@ -347,6 +347,10 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- `--symbols-as elf` on a PE file, or `pe` on an ELF file, refused the run.
+  The symbol table is written in the format the input has, with a note on
+  stderr. `macho` is accepted as a name and refused with the reason: there
+  is no Mach-O writer.
 - A reader that closed stdout early (`unstrip x --format json | head`)
   made unstrip print `The pipe is being closed. (os error 232)` on Windows,
   or `Broken pipe` elsewhere, and exit 1. It stops quietly and exits 0.

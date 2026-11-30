@@ -86,3 +86,45 @@ fn a_reader_that_stops_early_ends_the_run_quietly() {
         );
     }
 }
+
+#[test]
+fn symbols_as_writes_the_input_s_own_format() {
+    let dir = std::env::temp_dir().join(format!("unstrip-symbols-as-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases = [
+        ("hello.windows-amd64.stripped.exe", "elf", Some("PE")),
+        ("hello.linux-amd64.stripped", "pe", Some("ELF")),
+        ("hello.linux-amd64.stripped", "elf", None),
+    ];
+    for (name, asked, note) in cases {
+        let Some(path) = fixture(name) else {
+            continue;
+        };
+        let written = dir.join(format!("{name}.{asked}"));
+        let out = unstrip(&[
+            path.to_str().unwrap(),
+            "--symbols-as",
+            asked,
+            "-o",
+            written.to_str().unwrap(),
+        ]);
+        assert!(out.status.success(), "{name} as {asked}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        match note {
+            Some(container) => assert!(
+                stderr.contains(&format!("the symbol table is written as {container}")),
+                "{name} as {asked}: {stderr}"
+            ),
+            None => assert_eq!(stderr, "", "{name}: no note when the format matches"),
+        }
+        let copy = unstrip::gobin::GoBinary::open(&written).expect("the copy reads");
+        let original = unstrip::gobin::GoBinary::open(&path).unwrap();
+        assert_eq!(copy.container, original.container, "{name}");
+    }
+    if let Some(path) = fixture("hello.darwin-arm64.stripped") {
+        let out = unstrip(&[path.to_str().unwrap(), "--symbols-as", "macho"]);
+        assert!(!out.status.success(), "Mach-O has no writer");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ELF and PE symbol tables only"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
