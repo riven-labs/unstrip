@@ -31,7 +31,7 @@ unstrip ./bin --format ghidra > apply.py    # Python script for Ghidra Script Ma
 
 ## Why unstrip
 
-Method signatures attached to recovered symbols. Every method on a type the Go linker emitted a `_type` record for gets a Go-syntax signature like `(_0 []uint8) (int, error)` appended to its name in the default listing, in `--addr` lookups, and in the Ghidra/IDA/Binja exporter comments. IDA applies reflection prototypes to methods too; GoReSym, gore, and redress do not attach signatures to functions (see [COMPARISON.md](./COMPARISON.md)).
+Method signatures attached to recovered symbols. Every method on a type the Go linker emitted a `_type` record for gets a Go-syntax signature like `(_0 []uint8) (int, error)` appended to its name in the default listing, in `--addr` lookups, and in the Ghidra/IDA/Binja exporter comments. IDA applies reflection prototypes to methods too.
 
 Inlined call stacks, not just leaf functions. `--addr` returns the full inline tree from `FUNCDATA_InlTree`, so a PC that lands in inlined code resolves to the chain that led there, with file and line for every frame.
 
@@ -42,24 +42,6 @@ Built-in Ghidra, IDA, and Binary Ninja Python exporters via `--format`, with C s
 `--xref <symbol>` enumerates every call site targeting a function, on amd64 and arm64 binaries alike. Direct CALL/BL coverage is solid on both. Indirect dispatch is reported only in the `CALL [rip+itab+slot]` form, which stock Go codegen does not emit (see [Targeted xref by symbol](#targeted-xref-by-symbol)).
 
 A 1.4 MiB static Rust binary, no runtime deps. Go 1.16 through 1.27, ELF + Mach-O + PE, amd64 + arm64 + 386, PIE + non-PIE, one tool.
-
-## Compared to
-
-Categorical comparison against GoReSym, gore, and redress lives in [COMPARISON.md](./COMPARISON.md). Headline: similar core function recovery; the tools differ on what they include in the type catalog, on which RE-tool integrations they ship, and on how they handle obfuscated binaries.
-
-A short verified-only table follows. The longer differences and the "when to reach for which" guidance are in COMPARISON.md.
-
-| Capability                              | unstrip          | GoReSym    | redress  | gore     |
-|-----------------------------------------|------------------|------------|----------|----------|
-| CLI vs library                          | CLI              | CLI        | CLI      | library  |
-| Go 1.18 through 1.25                    | yes              | yes        | yes      | yes      |
-| Pre-Go-1.18                             | Go 1.16+         | Go 1.2+    | Go 1.5+  | Go 1.5+  |
-| Signatures attached to functions        | yes              | no         | no       | no       |
-| Ghidra + IDA + Binja exporters          | yes              | yes        | no       | no       |
-| Inlined call stacks on PC lookup        | yes              | unverified | no       | no       |
-| `--data-at` symbolic data inspection    | yes              | no         | no       | no       |
-| `--xref` on amd64 and arm64             | yes              | n/a        | n/a      | n/a      |
-| Static binary, no runtime deps          | yes (Rust)       | yes (Go)   | yes (Go) | n/a      |
 
 ## Use
 
