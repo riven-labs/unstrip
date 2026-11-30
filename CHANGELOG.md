@@ -34,17 +34,18 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 - `--goroutines` names the target of a `go` or `defer` statement whose
   funcval is a closure built on the heap, which is how Go 1.17 and later
   compile most of them. A site resolves (`wrapper` in JSON) when the
-  spawning function stores the entry of a `.gowrapN`, `.deferwrapN` or
-  `.funcN` of a function at the call site into the closure's first word,
-  and that closure starts on the call's line. For a `.gowrapN` or
-  `.deferwrapN` target, `calls` (`wrapped_addr`, `wrapped_name`) names the
+  spawning function stores the entry of a `.gowrapN` or `.deferwrapN` (Go
+  1.22 and later), `.funcN` (Go 1.18 to 1.21) or `·dwrap·N` (Go 1.17)
+  of a function at the call site into the closure's first word,
+  and that closure starts on the call's line. For a `.gowrapN`,
+  `.deferwrapN` or `·dwrap·N` target, `calls` (`wrapped_addr`, `wrapped_name`) names the
   function the statement runs: the one function outside the runtime the
   wrapper calls directly, or the literal it calls through its context.
   Nothing is named when that callee was inlined into the wrapper. On a Go
   1.24 build of `testdata/beacon` 39 of 70 sites resolve, from 4, and each
   of the 13 named calls is the one the source's statement makes; on a test
-  program every statement resolves on linux amd64, arm64 and 386 and
-  windows amd64. A LEA of a function's entry right before the call is no
+  program every statement resolves on Go 1.26 for linux amd64, arm64 and
+  386 and windows amd64, and on Go 1.17, 1.20 and 1.21 for linux amd64. A LEA of a function's entry right before the call is no
   longer read as a static funcval. Library: `goroutines::closures` and
   `goroutines::closure_parent` give each closure and wrapper with the
   function it is written in (`Closure`, `ClosureKind`).

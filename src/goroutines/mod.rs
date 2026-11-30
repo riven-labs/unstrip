@@ -97,9 +97,9 @@ pub enum Resolution {
     /// entry of a closure or wrapper of the spawning function into its first
     /// word before the call: `LEAQ main.f.gowrap1(SB), CX; MOVQ CX, 0(AX)`.
     /// That function's name makes it a child of a function at the call
-    /// site, and its first line is the call's line. Go 1.21 and later name
-    /// such a wrapper `.gowrapN` or `.deferwrapN`; Go 1.17 to 1.20 name it
-    /// `.funcN`.
+    /// site, and its first line is the call's line. Go 1.22 and later name
+    /// such a wrapper `.gowrapN` or `.deferwrapN`, Go 1.18 to 1.21 `.funcN`
+    /// and Go 1.17 `·dwrap·N`.
     Wrapper,
 }
 
@@ -120,13 +120,16 @@ impl GoroutineSpawn {
 #[non_exhaustive]
 pub enum ClosureKind {
     /// A function literal: `.funcN`, or `.N` inside another literal before
-    /// Go 1.22. Go 1.17 to 1.20 also wrap a `go` or `defer` call this way.
+    /// Go 1.22. Go 1.18 to 1.21 also wrap a `go` or `defer` call this way.
     Func,
-    /// The wrapper of a `go` statement's call, Go 1.21 and later: `.gowrapN`.
+    /// The wrapper of a `go` statement's call, Go 1.22 and later: `.gowrapN`.
     GoWrap,
-    /// The wrapper of a `defer` statement's call, Go 1.21 and later:
+    /// The wrapper of a `defer` statement's call, Go 1.22 and later:
     /// `.deferwrapN`.
     DeferWrap,
+    /// The wrapper of a `go` or `defer` statement's call in Go 1.17:
+    /// `·dwrap·N`.
+    Dwrap,
 }
 
 /// A closure or wrapper and the function that encloses it, by name.
@@ -147,6 +150,11 @@ pub struct Closure {
 /// The enclosing function's name and the closure's kind, when `name` is the
 /// name the compiler gives a closure or a `go`/`defer` wrapper.
 pub fn closure_parent(name: &str) -> Option<(&str, ClosureKind)> {
+    // Go 1.17 joins the wrapper to its function with a middle dot.
+    if let Some((parent, n)) = name.rsplit_once("·dwrap·") {
+        let numbered = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+        return (numbered && !parent.is_empty()).then_some((parent, ClosureKind::Dwrap));
+    }
     let (parent, last) = name.rsplit_once('.')?;
     let numbered = |prefix: &str| {
         last.strip_prefix(prefix)
@@ -371,7 +379,7 @@ fn resolve_amd64_target(
         let disp = i32::from_le_bytes(text_bytes[pos + 3..pos + 7].try_into().unwrap());
         let lea_next_va = text_start_va + (pos + 7) as u64;
         let funcval_va = lea_next_va.wrapping_add(disp as i64 as u64);
-        // The address of code is not a funcval: Go 1.21 and later load a
+        // The address of code is not a funcval: Go 1.17 and later load a
         // wrapper's entry here to store it into a heap closure.
         if by_addr.contains_key(&funcval_va) {
             continue;
@@ -702,8 +710,12 @@ fn resolve_wrappers(
         Some(line) => Some(line),
         None => pcln.pc_position(f.address).1,
     };
-    let is_wrapper =
-        |kind: ClosureKind| matches!(kind, ClosureKind::GoWrap | ClosureKind::DeferWrap);
+    let is_wrapper = |kind: ClosureKind| {
+        matches!(
+            kind,
+            ClosureKind::GoWrap | ClosureKind::DeferWrap | ClosureKind::Dwrap
+        )
+    };
     for (entry, indices) in sites_by_function {
         if indices.iter().all(|&idx| spawns[idx].is_resolved()) {
             continue;
@@ -1058,6 +1070,10 @@ mod tests {
                 Some(("main.(*T).Run", ClosureKind::Func)),
             ),
             ("main.f.func1.2", Some(("main.f.func1", ClosureKind::Func))),
+            (
+                "main.spawn·dwrap·4",
+                Some(("main.spawn", ClosureKind::Dwrap)),
+            ),
             (
                 "main.F[go.shape.int].func1",
                 Some(("main.F[go.shape.int]", ClosureKind::Func)),

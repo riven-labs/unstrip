@@ -295,9 +295,10 @@ for target in 1.2.2:amd64 1.5.4:amd64 1.8.7:amd64 1.8.7:386 1.10.8:amd64; do
 done
 
 # spawns.go has a `go` or `defer` statement of each shape the compiler lowers
-# differently, for --goroutines: Go 1.21 and later name the wrappers
-# `.gowrapN` and `.deferwrapN`, Go 1.20 `.funcN`. The Go 1.20 build comes from
-# the go1.20.14 wrapper and is skipped without it.
+# differently, for --goroutines: Go 1.22 and later name the wrappers
+# `.gowrapN` and `.deferwrapN`, Go 1.18 to 1.21 `.funcN` and Go 1.17
+# `·dwrap·N`. The older builds come from the goX.Y.Z wrappers and are skipped
+# without them.
 build_spawns() {
     local go=$1
     local goos=$2
@@ -312,11 +313,14 @@ build_spawns "$GO" linux   amd64 spawns.linux-amd64.stripped
 build_spawns "$GO" linux   arm64 spawns.linux-arm64.stripped
 build_spawns "$GO" linux   386   spawns.linux-386.stripped
 build_spawns "$GO" windows amd64 spawns.windows-amd64.stripped.exe
-if command -v go1.20.14 >/dev/null 2>&1; then
-    build_spawns go1.20.14 linux amd64 spawns.go120.linux-amd64.stripped
-else
-    echo "go1.20.14 not installed; skipping spawns.go120.linux-amd64.stripped"
-fi
+for version in 1.17.13 1.20.14 1.21.13; do
+    tag=go$(echo "$version" | cut -d. -f1-2 | tr -d .)
+    if command -v "go$version" >/dev/null 2>&1; then
+        build_spawns "go$version" linux amd64 "spawns.$tag.linux-amd64.stripped"
+    else
+        echo "go$version not installed; skipping spawns.$tag.linux-amd64.stripped"
+    fi
+done
 
 # typeid/ holds types that reference each other and two packages named sync,
 # for type identity and Go-syntax rendering. The binary run with `dump`

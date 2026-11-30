@@ -188,3 +188,27 @@ fn closures_name_their_enclosing_function() {
         "functions that are not closures are left out"
     );
 }
+
+#[test]
+fn go117_dwrap_wrappers_name_the_call_they_make() {
+    let Some(path) = fixture("spawns.go117.linux-amd64.stripped") else {
+        return;
+    };
+    let some = |s: &str| Some(s.to_string());
+    let sites = program_sites(&path);
+    let calls: Vec<(u32, Option<String>, Option<String>)> = sites
+        .into_iter()
+        .map(|(line, _, target, wrapped, _)| (line, target, wrapped))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (39, some("main.cleanup·dwrap·3"), some("main.release")),
+            (47, some("main.spawn·dwrap·4"), some("main.produce")),
+            (48, some("main.spawn·dwrap·5"), some("main.(*worker).run")),
+            (49, some("main.spawn·dwrap·6"), some("main.spawn.func1")),
+            (53, some("main.spawn.func2"), None),
+            (57, some("main.tick"), None),
+        ]
+    );
+}
