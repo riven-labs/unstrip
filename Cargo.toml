@@ -3,7 +3,7 @@ members = [".", "unstrip-stdlib", "tools/stdlib-sigs", "python"]
 
 [package]
 name = "unstrip"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Recover symbols, types, and method signatures from stripped Go binaries. Ghidra/IDA/Binary Ninja exporters included."
@@ -45,7 +45,7 @@ default = ["stdlib-signatures"]
 stdlib-signatures = ["dep:unstrip-stdlib"]
 
 [dependencies]
-unstrip-stdlib = { version = "=2.1.0", path = "unstrip-stdlib", optional = true }
+unstrip-stdlib = { version = "=2.2.0", path = "unstrip-stdlib", optional = true }
 goblin = { version = "0.8", default-features = false, features = ["std", "elf32", "elf64", "mach32", "mach64", "pe32", "pe64", "endian_fd"] }
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }

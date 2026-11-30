@@ -449,7 +449,7 @@ checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
 name = "unstrip"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "clap",
  "goblin",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "unstrip-python"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "pyo3",
  "unstrip",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "unstrip-stdlib"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "stdlib-sigs",
 ]

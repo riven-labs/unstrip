@@ -1,6 +1,6 @@
 [package]
 name = "unstrip-python"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Python bindings for unstrip: recover symbols, types, and method signatures from stripped Go binaries."
@@ -23,4 +23,4 @@ doctest = false
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["abi3-py39"] }
-unstrip = { version = "=2.1.0", path = ".." }
+unstrip = { version = "=2.2.0", path = ".." }

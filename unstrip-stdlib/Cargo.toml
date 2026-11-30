@@ -1,6 +1,6 @@
 [package]
 name = "unstrip-stdlib"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Go standard library function signatures per Go release, for unstrip. Derived from Ghidra's Go API snapshots."
