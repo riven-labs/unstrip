@@ -215,6 +215,16 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- Breaking for scripts: every `--format json` document is an object that
+  starts with `schema_version` (now 1), which goes up when a field is
+  removed, renamed or changes type or meaning, or a document changes shape.
+  Modes that printed a bare list or map put it under a key: `--types` under
+  `types`, `--itabs` `itabs`, `--goroutines` `sites`, `--xrefs` `edges`,
+  `--xref` `call_sites`, `--xref-readers` and `--xref-writers`
+  `references`, `--data-at` `rows`, `--addr-file` `entries`, `--strings
+  --strings-runs` `runs`, `--reflect-names` `names`. `--format goresym` is
+  GoReSym's schema and is unchanged. A test runs every JSON mode and checks
+  the field. `output::SCHEMA_VERSION` holds the value.
 - docs/EXPORTERS.md says which scripts were run in their tool (the Ghidra
   script, in Ghidra 12.2 headless and in CI) and which were not (IDA and
   Binary Ninja), and how to set up PyGhidra: Ghidra 12.2 ships JPype wheels

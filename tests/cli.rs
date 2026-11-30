@@ -128,3 +128,80 @@ fn symbols_as_writes_the_input_s_own_format() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn every_json_document_carries_the_schema_version() {
+    let Some(path) = fixture("beacon.linux-amd64.stripped") else {
+        return;
+    };
+    let bin = path.to_str().unwrap();
+    let json = |args: &[&str]| -> serde_json::Value {
+        let mut all = vec![bin];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--format", "json"]);
+        let out = unstrip(&all);
+        serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("{args:?}: not JSON ({e}): {}", stdout(&out)))
+    };
+    let listing = json(&[]);
+    let main = listing["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "main.main")
+        .expect("main.main");
+    let main_addr = format!("{:#x}", main["address"].as_u64().unwrap());
+    let itab_addr = format!(
+        "{:#x}",
+        json(&["--itabs"])["itabs"][0]["addr"].as_u64().unwrap()
+    );
+    let addr_file = std::env::temp_dir().join(format!("unstrip-pcs-{}", std::process::id()));
+    std::fs::write(&addr_file, format!("{main_addr}\nnot-a-pc\n")).unwrap();
+    let addr_file_arg = addr_file.to_str().unwrap().to_string();
+    let old = fixture("beacon.linux-amd64.pie.stripped").unwrap_or(path.clone());
+    let old = old.to_str().unwrap().to_string();
+
+    let modes: Vec<Vec<&str>> = vec![
+        vec![],
+        vec!["--info"],
+        vec!["--buildinfo"],
+        vec!["--types"],
+        vec!["--itabs"],
+        vec!["--strings"],
+        vec!["--strings", "--strings-runs"],
+        vec!["--capabilities"],
+        vec!["--reflect-names"],
+        vec!["--fingerprint"],
+        vec!["--fingerprint", "--behavioral"],
+        vec!["--goroutines"],
+        vec!["--xrefs"],
+        vec!["--xrefs", "--from", "main.main"],
+        vec!["--xrefs", "--to", "main.main"],
+        vec!["--xref", "runtime.mallocgc"],
+        vec!["--xref-readers", &itab_addr],
+        vec!["--data-at", &itab_addr],
+        vec!["--addr", &main_addr],
+        vec!["--addr", "0x1"],
+        vec!["--addr-file", &addr_file_arg],
+        vec!["--diff", &old],
+        vec!["--detect-garble"],
+    ];
+    for args in &modes {
+        let document = json(args);
+        assert_eq!(
+            document["schema_version"],
+            serde_json::json!(unstrip::output::SCHEMA_VERSION),
+            "{args:?}"
+        );
+    }
+    std::fs::remove_file(&addr_file).unwrap();
+
+    // A file with no Go metadata, under --info.
+    let junk = std::env::temp_dir().join(format!("unstrip-junk-{}", std::process::id()));
+    std::fs::write(&junk, b"not a binary".repeat(100)).unwrap();
+    let out = unstrip(&[junk.to_str().unwrap(), "--info", "--format", "json"]);
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(document["schema_version"], 1);
+    assert_eq!(document["reason"], "not_a_container");
+    std::fs::remove_file(&junk).unwrap();
+}

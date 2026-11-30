@@ -7,6 +7,13 @@ use crate::funcsig::{FunctionSignature, SignatureSource};
 use crate::gobin::GoBinary;
 use crate::pclntab::{Function, Pclntab};
 
+/// The version of the shape of every `--format json` document, its first
+/// field `schema_version`. It goes up when a field is removed or renamed,
+/// changes type or meaning, or a document changes its top-level shape; a new
+/// field does not change it. `--format goresym` follows GoReSym's schema and
+/// carries none.
+pub const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Format {
@@ -16,6 +23,7 @@ pub enum Format {
 
 #[derive(Debug, Serialize)]
 struct Report<'a> {
+    schema_version: u32,
     container: &'a str,
     arch: &'a str,
     pclntab_offset: usize,
@@ -115,6 +123,7 @@ pub fn write_function_list<W: Write>(
                 })
                 .collect();
             let report = Report {
+                schema_version: SCHEMA_VERSION,
                 container: bin.container.as_str(),
                 arch: bin.arch.as_str(),
                 pclntab_offset: bin.pclntab_offset,

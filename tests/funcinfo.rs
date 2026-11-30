@@ -486,7 +486,8 @@ fn addr_prints_every_frame_in_text_and_json() {
         &format!("{addr}\n0x1\nnot-a-pc\n"),
     );
     let v: serde_json::Value = serde_json::from_str(&batch).expect("--addr-file json");
-    let entries = v.as_array().expect("one entry per line");
+    assert_eq!(v["schema_version"], 1);
+    let entries = v["entries"].as_array().expect("one entry per line");
     assert_eq!(entries.len(), 3, "{batch}");
     assert_eq!(entries[0]["frames"].as_array().map(|f| f.len()), Some(2));
     assert_eq!(entries[1]["pc"], 1);

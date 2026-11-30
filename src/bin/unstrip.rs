@@ -629,8 +629,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             unstrip::garble::assess(&funcs, version.as_deref(), pcln.magic_is_official());
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &assessment)?;
-                writeln!(out)?;
+                write_json(&mut out, &assessment)?;
             }
             OutFormat::Text => {
                 writeln!(
@@ -698,8 +697,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         serde_json::json!({ "interface": name, "implementations": count })
                     }).collect::<Vec<_>>(),
                 });
-                serde_json::to_writer_pretty(&mut out, &payload)?;
-                writeln!(out)?;
+                write_json(&mut out, &payload)?;
             }
             OutFormat::Text => {
                 write_triage(&mut out, &triage, &bin, &pcln)?;
@@ -793,8 +791,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if json {
-            serde_json::to_writer_pretty(&mut out, &entries)?;
-            writeln!(out)?;
+            write_json_list(&mut out, "entries", &entries)?;
         }
         out.flush()?;
         return Ok(());
@@ -823,8 +820,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     pc,
                     error: NO_FUNCTION,
                 };
-                serde_json::to_writer_pretty(&mut out, &entry)?;
-                writeln!(out)?;
+                write_json(&mut out, &entry)?;
             } else {
                 writeln!(out, "0x{pc:016x}  (no function covers this PC)")?;
             }
@@ -852,8 +848,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 signature_release,
                 location,
             };
-            serde_json::to_writer_pretty(&mut out, &entry)?;
-            writeln!(out)?;
+            write_json(&mut out, &entry)?;
         } else {
             write_location(&mut out, &location, &physical_sig)?;
         }
@@ -866,8 +861,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             let fp = unstrip::fingerprint::compute_behavioral(&bin)?;
             match args.format {
                 OutFormat::Json => {
-                    serde_json::to_writer_pretty(&mut out, &fp)?;
-                    writeln!(out)?;
+                    write_json(&mut out, &fp)?;
                 }
                 OutFormat::Text => {
                     writeln!(out, "{}", fp.sha256)?;
@@ -883,8 +877,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             let fp = unstrip::fingerprint::compute(&bin, &pcln)?;
             match args.format {
                 OutFormat::Json => {
-                    serde_json::to_writer_pretty(&mut out, &fp)?;
-                    writeln!(out)?;
+                    write_json(&mut out, &fp)?;
                 }
                 OutFormat::Text => {
                     writeln!(out, "{}", fp.sha256)?;
@@ -937,8 +930,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let rows = unstrip::dataview::inspect(&bin, &pcln, &itabs_v, &functions, addr, len, mode)?;
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &rows)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "rows", &rows)?;
             }
             OutFormat::Text => {
                 for r in &rows {
@@ -970,8 +962,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let hits = unstrip::callsites::find(&bin, &pcln, &itabs_v, &target)?;
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &hits)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "call_sites", &hits)?;
             }
             OutFormat::Text => {
                 if hits.is_empty() {
@@ -1040,8 +1031,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let hits = unstrip::dataxref::find_refs(&bin, &pcln, target, direction)?;
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &hits)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "references", &hits)?;
             }
             OutFormat::Text => {
                 if hits.is_empty() {
@@ -1093,8 +1083,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &recovered)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "runs", &recovered)?;
             }
             OutFormat::Text => {
                 for s in &recovered {
@@ -1135,8 +1124,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &report)?;
-                writeln!(out)?;
+                write_json(&mut out, &report)?;
             }
             OutFormat::Text => write_literals(&mut out, &report.literals)?,
             f => return Err(format!("--strings does not support --format {:?}", f).into()),
@@ -1158,8 +1146,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let report = unstrip::capabilities::compute(&functions, &types_v, &itabs_v);
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &report)?;
-                writeln!(out)?;
+                write_json(&mut out, &report)?;
             }
             OutFormat::Text => {
                 if report.capabilities.is_empty() {
@@ -1198,8 +1185,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     OutFormat::Json => {
                         let map: std::collections::BTreeMap<&str, &str> =
                             pairs.iter().copied().collect();
-                        serde_json::to_writer_pretty(&mut out, &map)?;
-                        writeln!(out)?;
+                        write_json_list(&mut out, "names", &map)?;
                     }
                     OutFormat::Text => {
                         writeln!(
@@ -1219,7 +1205,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             None => match args.format {
-                OutFormat::Json => writeln!(out, "{{}}")?,
+                OutFormat::Json => write_json_list(&mut out, "names", &serde_json::Map::new())?,
                 _ => writeln!(
                     out,
                     "no reflected-name table found (not garbled, or it carries none)"
@@ -1306,8 +1292,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &report)?;
-                writeln!(out)?;
+                write_json(&mut out, &report)?;
             }
             OutFormat::Text => write_diff(&mut out, &report, args.filter.as_deref())?,
             f => return Err(format!("--diff does not support --format {:?}", f).into()),
@@ -1387,8 +1372,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             (Some(from), None) => {
                 let result = unstrip::xrefs::callees_from(&edges, from, args.depth, args.max_nodes);
                 if matches!(args.format, OutFormat::Json) {
-                    serde_json::to_writer_pretty(&mut out, &result)?;
-                    writeln!(out)?;
+                    write_json(&mut out, &result)?;
                 } else {
                     // Sort by depth so the BFS layering is visible at
                     // the top of the output; ties broken by name for
@@ -1420,8 +1404,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             (None, Some(to)) => {
                 let result = unstrip::xrefs::callers_of(&edges, to, args.depth, args.max_nodes);
                 if matches!(args.format, OutFormat::Json) {
-                    serde_json::to_writer_pretty(&mut out, &result)?;
-                    writeln!(out)?;
+                    write_json(&mut out, &result)?;
                 } else {
                     let mut sorted: Vec<&unstrip::xrefs::XrefNode> = result
                         .nodes
@@ -1454,8 +1437,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 let pairs = unstrip::xrefs::forward_graph(&shown_edges);
                 if matches!(args.format, OutFormat::Json) {
-                    serde_json::to_writer_pretty(&mut out, &edges)?;
-                    writeln!(out)?;
+                    write_json_list(&mut out, "edges", &edges)?;
                 } else {
                     for (caller, callee) in pairs {
                         writeln!(out, "{} -> {}", caller, callee)?;
@@ -1494,8 +1476,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &filtered)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "sites", &filtered)?;
             }
             OutFormat::Text => {
                 write_goroutines(&mut out, &filtered)?;
@@ -1578,8 +1559,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         };
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &all)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "itabs", &all)?;
             }
             OutFormat::Text => {
                 write_itabs(&mut out, &all, reachable_set.as_ref().map(Option::as_ref))?
@@ -1613,8 +1593,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         };
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &shown)?;
-                writeln!(out)?;
+                write_json_list(&mut out, "types", &shown)?;
             }
             OutFormat::Text => write_types(&mut out, &shown, &names)?,
             f => return Err(format!("--types does not support --format {:?}", f).into()),
@@ -1651,8 +1630,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         };
         match args.format {
             OutFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, &info)?;
-                writeln!(out)?;
+                write_json(&mut out, &info)?;
             }
             OutFormat::Text => write_buildinfo(&mut out, &info)?,
             f => return Err(format!("--buildinfo does not support --format {:?}", f).into()),
@@ -1767,6 +1745,47 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Writes a JSON document whose body is an object: `schema_version` first,
+/// then the body's own fields.
+fn write_json<W: Write, T: serde::Serialize + ?Sized>(w: &mut W, body: &T) -> io::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Document<'a, T: ?Sized> {
+        schema_version: u32,
+        #[serde(flatten)]
+        body: &'a T,
+    }
+    let document = Document {
+        schema_version: unstrip::output::SCHEMA_VERSION,
+        body,
+    };
+    serde_json::to_writer_pretty(&mut *w, &document)?;
+    writeln!(w)
+}
+
+/// Writes a JSON document whose body is a list or a map keyed by data (names,
+/// say), so it sits under `key`, next to `schema_version`.
+fn write_json_list<W: Write, T: serde::Serialize + ?Sized>(
+    w: &mut W,
+    key: &'static str,
+    body: &T,
+) -> io::Result<()> {
+    struct Document<'a, T: ?Sized> {
+        key: &'static str,
+        body: &'a T,
+    }
+    impl<T: serde::Serialize + ?Sized> serde::Serialize for Document<'_, T> {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(2))?;
+            map.serialize_entry("schema_version", &unstrip::output::SCHEMA_VERSION)?;
+            map.serialize_entry(self.key, self.body)?;
+            map.end()
+        }
+    }
+    serde_json::to_writer_pretty(&mut *w, &Document { key, body })?;
+    writeln!(w)
+}
+
 /// Whether `err` is a write to a pipe whose reader has closed it, directly or
 /// inside a JSON serializer's error. Windows reports it as ERROR_NO_DATA
 /// ("The pipe is being closed"), which the standard library maps to
@@ -1828,9 +1847,7 @@ fn unreadable<W: Write>(
         None => err.to_string(),
     };
     let res = match (&why, args.info, args.format) {
-        (Some(why), true, OutFormat::Json) => serde_json::to_writer_pretty(&mut *out, why)
-            .map_err(io::Error::other)
-            .and_then(|()| writeln!(out)),
+        (Some(why), true, OutFormat::Json) => write_json(out, why),
         (Some(why), true, _) => write_unreadable(out, why),
         (_, false, OutFormat::Goresym) => {
             let error = serde_json::json!({ "error": format!("Failed to parse file: {detail}") });
