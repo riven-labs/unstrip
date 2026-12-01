@@ -1,0 +1,46 @@
+name: Rule request
+description: Ask for a capability rule, or report one that fires where it should not.
+labels: ["rules"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Capability rules live in `rules/` (see rules/README.md and rules/CONTRIBUTING.md). Do not attach malware or link to a download of it. A SHA-256 is enough.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - New rule
+        - False positive
+        - Missed detection
+    validations:
+      required: true
+
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Behaviour or library
+      description: What the program does, and the Go module or package that does it (`github.com/kbinani/screenshot`), or the strings that show it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: The relevant lines of `unstrip <bin> --buildinfo`, `--caps --format json` or `--facts`, and for a false positive the rule id that fired.
+      render: text
+
+  - type: input
+    id: hash
+    attributes:
+      label: Sample SHA-256
+      description: Optional. A public sample that shows the behaviour.
+
+  - type: input
+    id: references
+    attributes:
+      label: References
+      description: The library's repository, a write-up, the ATT&CK technique.

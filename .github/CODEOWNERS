@@ -8,3 +8,6 @@
 /src/pclntab/ @DEMON1A
 /src/moduledata/ @DEMON1A
 /src/types/ @DEMON1A
+
+# Capability rules and their fixtures.
+/rules/ @DEMON1A
