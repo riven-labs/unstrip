@@ -34,8 +34,9 @@
 //! fit between them. A pair is dropped,
 //! and counted in [`Dropped`], when its pointer is a type descriptor or an
 //! itab or its bytes start with an address, when its bytes leave read-only
-//! data, when it lies outside the table, or when it breaks the table's
-//! length order or overlaps another literal. Nothing is guessed: a literal
+//! data or are a run of zeros (a zero value a comparison reads), when it
+//! lies outside the table, or when it breaks the table's length order or
+//! overlaps another literal. Nothing is guessed: a literal
 //! the code never pairs, such as a lookup table indexed byte by byte, is
 //! not reported.
 
@@ -152,6 +153,10 @@ pub struct Dropped {
     pub slice: usize,
     /// The pointer is outside read-only data, or the bytes run past it.
     pub out_of_bounds: usize,
+    /// The bytes are all zero and at least [`MIN_ZERO_BLOCK`] long: the
+    /// zero value a comparison reads (`memequal(p, &zero, size)` for
+    /// `*p == [N]byte{}`), not text.
+    pub zeros: usize,
     /// The literal lies outside the string table.
     pub outside_table: usize,
     /// The literal breaks the table's length order or overlaps another one.
@@ -252,8 +257,12 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
             dropped.pointer_data += 1;
             continue;
         }
-        if read_only.bytes(bin, pair.ptr, pair.len).is_none() {
+        let Some(bytes) = read_only.bytes(bin, pair.ptr, pair.len) else {
             dropped.out_of_bounds += 1;
+            continue;
+        };
+        if zero_block(bytes) {
+            dropped.zeros += 1;
             continue;
         }
         let f = &functions[pair.func_idx];
@@ -665,6 +674,17 @@ fn starts_with_address(bin: &GoBinary, addr: u64) -> bool {
     word != 0 && bin.section_for_addr(word).is_some()
 }
 
+/// The shortest run of zero bytes taken for a zero value rather than a
+/// literal. The compiler compares a value this large with its zero value
+/// through `runtime.memequal`, and the linker places that zero value in
+/// read-only data next to the string table, where it would pass for the
+/// table's longest literal.
+pub const MIN_ZERO_BLOCK: u64 = 16;
+
+fn zero_block(bytes: &[u8]) -> bool {
+    bytes.len() as u64 >= MIN_ZERO_BLOCK && bytes.iter().all(|&b| b == 0)
+}
+
 /// No Go string literal comes near this; the cap stops a stray immediate
 /// from turning into a read of most of a section.
 const MAX_LEN: u64 = 16 << 20;
@@ -733,8 +753,13 @@ fn static_headers(
                 off += ps;
                 continue;
             }
-            if read_only.bytes(bin, ptr, len).is_none() {
+            let Some(bytes) = read_only.bytes(bin, ptr, len) else {
                 dropped.out_of_bounds += 1;
+                off += ps;
+                continue;
+            };
+            if zero_block(bytes) {
+                dropped.zeros += 1;
                 off += ps;
                 continue;
             }
@@ -1821,6 +1846,13 @@ mod tests {
             vec![(0x2010, 9, 0x1000, Site::Registers)],
             "LUI and ADDI build the number 0x1010, not an address"
         );
+    }
+
+    #[test]
+    fn zero_blocks_are_zero_values_not_literals() {
+        assert!(zero_block(&[0; 2688]));
+        assert!(!zero_block(&[0; 15]), "a short run of NULs can be text");
+        assert!(!zero_block(b"strlits\x00binary\xff\x00\x00\x00\x00\x00"));
     }
 
     #[test]
