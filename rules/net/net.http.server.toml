@@ -1,0 +1,21 @@
+schema = 1
+id = "net.http.server"
+revision = 1
+name = "HTTP server"
+category = "network"
+description = """
+Serves HTTP with net/http.
+"""
+mbc = ["C0002"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "net/http.ListenAndServe*" },
+  { function = "net/http.Serve" },
+  { function = "net/http.ServeTLS" },
+  { function = "net/http.(*Server).ListenAndServe*" },
+  { function = "net/http.(*Server).Serve*" },
+  { function = "net/http.(*ServeMux).Handle*" },
+  { function = "net/http.Handle*" },
+]

@@ -1,0 +1,17 @@
+schema = 1
+id = "serde.json"
+revision = 1
+name = "JSON encoding"
+category = "serialization"
+description = """
+Encodes or decodes JSON with encoding/json.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "encoding/json.Marshal*" },
+  { function = "encoding/json.Unmarshal" },
+  { function = "encoding/json.NewDecoder" },
+  { function = "encoding/json.NewEncoder" },
+]

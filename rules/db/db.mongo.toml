@@ -1,0 +1,15 @@
+schema = 1
+id = "db.mongo"
+revision = 1
+name = "MongoDB driver"
+category = "database"
+description = """
+Links the MongoDB Go driver.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "go.mongodb.org/mongo-driver/mongo" },
+  { package = "go.mongodb.org/mongo-driver/v2/mongo" },
+]

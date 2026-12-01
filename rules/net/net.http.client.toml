@@ -1,0 +1,21 @@
+schema = 1
+id = "net.http.client"
+revision = 1
+name = "HTTP client"
+category = "network"
+description = """
+Sends HTTP requests with net/http.
+"""
+mbc = ["C0002"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "net/http.Get" },
+  { function = "net/http.Post*" },
+  { function = "net/http.Head" },
+  { function = "net/http.NewRequest*" },
+  { function = "net/http.(*Client).Do" },
+  { function = "net/http.(*Client).Get" },
+  { function = "net/http.(*Client).Post*" },
+]

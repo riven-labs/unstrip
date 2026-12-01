@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.aws.s3"
+revision = 1
+name = "AWS SDK: S3"
+category = "cloud"
+description = """
+Uses the AWS SDK's S3 client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/aws/aws-sdk-go-v2/service/s3" },
+  { package = "github.com/aws/aws-sdk-go/service/s3" },
+]

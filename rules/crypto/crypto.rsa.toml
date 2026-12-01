@@ -1,0 +1,20 @@
+schema = 1
+id = "crypto.rsa"
+revision = 1
+name = "RSA"
+category = "crypto"
+description = """
+Signs, verifies, encrypts or decrypts with RSA, or generates an RSA key.
+crypto/tls links crypto/rsa in every TLS program; that hit is marked linked.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "crypto/rsa.Sign*" },
+  { function = "crypto/rsa.Verify*" },
+  { function = "crypto/rsa.Encrypt*" },
+  { function = "crypto/rsa.Decrypt*" },
+  { function = "crypto/rsa.GenerateKey" },
+  { function = "crypto/rsa.GenerateMultiPrimeKey" },
+]

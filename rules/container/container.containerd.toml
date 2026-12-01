@@ -1,0 +1,16 @@
+schema = 1
+id = "container.containerd"
+revision = 1
+name = "containerd client"
+category = "containers"
+description = """
+Talks to containerd with its client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/containerd/containerd" },
+  { package = "github.com/containerd/containerd/client" },
+  { package = "github.com/containerd/containerd/v2/client" },
+]

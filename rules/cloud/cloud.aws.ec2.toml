@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.aws.ec2"
+revision = 1
+name = "AWS SDK: EC2"
+category = "cloud"
+description = """
+Uses the AWS SDK's EC2 client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/aws/aws-sdk-go-v2/service/ec2" },
+  { package = "github.com/aws/aws-sdk-go/service/ec2" },
+]

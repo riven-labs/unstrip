@@ -1,0 +1,22 @@
+schema = 1
+id = "fs.dir.walk"
+revision = 1
+name = "directory walk"
+category = "filesystem"
+description = """
+Lists or walks directories.
+"""
+attack = ["T1083"]
+mbc = ["E1083"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "path/filepath.Walk" },
+  { function = "path/filepath.WalkDir" },
+  { function = "os.ReadDir" },
+  { function = "io/fs.WalkDir" },
+  { function = "io/ioutil.ReadDir" },
+  { function = "os.(*File).ReadDir" },
+  { function = "os.(*File).Readdir" },
+]

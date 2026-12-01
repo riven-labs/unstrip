@@ -1,0 +1,18 @@
+schema = 1
+id = "offensive.rawsock"
+revision = 1
+name = "raw socket / ICMP"
+category = "network"
+description = """
+Uses raw IP or ICMP sockets through golang.org/x/net. net.ListenPacket and
+syscall.Socket are not evidence: every program that uses net links both.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "golang.org/x/net/icmp" },
+  { function = "golang.org/x/net/ipv4.NewRawConn" },
+  { function = "golang.org/x/net/ipv6.NewPacketConn" },
+  { function = "golang.org/x/net/ipv4.NewPacketConn" },
+]

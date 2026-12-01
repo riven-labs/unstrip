@@ -1,0 +1,16 @@
+schema = 1
+id = "ui.terminal"
+revision = 1
+name = "terminal UI"
+category = "interaction"
+description = """
+Draws a terminal UI with bubbletea, tcell or tview.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/charmbracelet/bubbletea*" },
+  { package = "github.com/gdamore/tcell*" },
+  { package = "github.com/rivo/tview" },
+]

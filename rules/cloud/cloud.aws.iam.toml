@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.aws.iam"
+revision = 1
+name = "AWS SDK: IAM"
+category = "cloud"
+description = """
+Uses the AWS SDK's IAM client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/aws/aws-sdk-go-v2/service/iam" },
+  { package = "github.com/aws/aws-sdk-go/service/iam" },
+]

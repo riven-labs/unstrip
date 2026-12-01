@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.aws.sts"
+revision = 1
+name = "AWS SDK: STS"
+category = "cloud"
+description = """
+Uses the AWS SDK's STS client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/aws/aws-sdk-go-v2/service/sts" },
+  { package = "github.com/aws/aws-sdk-go/service/sts" },
+]

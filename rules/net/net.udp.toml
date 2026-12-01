@@ -1,0 +1,19 @@
+schema = 1
+id = "net.udp"
+revision = 1
+name = "raw UDP"
+category = "network"
+description = """
+Sends or receives UDP datagrams with the net package.
+"""
+mbc = ["C0001"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "net.DialUDP" },
+  { function = "net.ListenUDP" },
+  { function = "net.ListenMulticastUDP" },
+  { function = "net.(*UDPConn).WriteTo*" },
+  { function = "net.(*UDPConn).ReadFrom*" },
+]

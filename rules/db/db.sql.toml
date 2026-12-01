@@ -1,0 +1,16 @@
+schema = 1
+id = "db.sql"
+revision = 1
+name = "SQL database client"
+category = "database"
+description = """
+Opens a database through database/sql.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "database/sql.Open" },
+  { function = "database/sql.OpenDB" },
+  { function = "database/sql.Register" },
+]

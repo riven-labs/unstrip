@@ -1,0 +1,16 @@
+schema = 1
+id = "proc.signal"
+revision = 1
+name = "signal handling"
+category = "process"
+description = """
+Handles operating system signals with os/signal.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "os/signal.Notify*" },
+  { function = "os/signal.Reset" },
+  { function = "os/signal.Ignore" },
+]

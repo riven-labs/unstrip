@@ -1,0 +1,12 @@
+schema = 1
+id = "net.grpc"
+revision = 1
+name = "gRPC"
+category = "network"
+description = """
+Uses gRPC through google.golang.org/grpc.
+"""
+garble = "no"
+
+[[match]]
+any = [{ package = "google.golang.org/grpc" }]

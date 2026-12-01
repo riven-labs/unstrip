@@ -1,0 +1,22 @@
+schema = 1
+id = "fs.file.rw"
+revision = 1
+name = "file read/write"
+category = "filesystem"
+description = """
+Opens, creates, reads or writes files by path. The *os.File itab is not
+evidence: os.Stdout puts it in every program.
+"""
+mbc = ["C0051", "C0052"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "os.Open" },
+  { function = "os.OpenFile" },
+  { function = "os.Create" },
+  { function = "os.ReadFile" },
+  { function = "os.WriteFile" },
+  { function = "io/ioutil.ReadFile" },
+  { function = "io/ioutil.WriteFile" },
+]

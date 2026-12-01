@@ -1,0 +1,14 @@
+schema = 1
+id = "iface.net.packetconn"
+revision = 1
+name = "packet socket (net.PacketConn)"
+category = "network"
+description = """
+An itab whose methods are exactly those of net.PacketConn.
+"""
+garble = "survives"
+
+[[match]]
+any = [
+  { itab = { methods = ["Close", "LocalAddr", "ReadFrom", "SetDeadline", "SetReadDeadline", "SetWriteDeadline", "WriteTo"] } },
+]

@@ -1,0 +1,15 @@
+schema = 1
+id = "db.postgres"
+revision = 1
+name = "PostgreSQL driver"
+category = "database"
+description = """
+Links a PostgreSQL driver: jackc/pgx or lib/pq.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/jackc/pgx*" },
+  { package = "github.com/lib/pq" },
+]

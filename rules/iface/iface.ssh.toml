@@ -1,0 +1,16 @@
+schema = 1
+id = "iface.ssh"
+revision = 1
+name = "SSH transport"
+category = "network"
+description = """
+An itab whose methods are exactly those of golang.org/x/crypto/ssh.Conn or
+ssh.Channel. Method names survive garble, so this holds on a garbled build.
+"""
+garble = "survives"
+
+[[match]]
+any = [
+  { itab = { methods = ["ClientVersion", "Close", "LocalAddr", "OpenChannel", "RemoteAddr", "SendRequest", "ServerVersion", "SessionID", "User", "Wait"] } },
+  { itab = { methods = ["Close", "CloseWrite", "Read", "SendRequest", "Stderr", "Write"] } },
+]

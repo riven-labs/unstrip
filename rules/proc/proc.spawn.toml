@@ -1,0 +1,19 @@
+schema = 1
+id = "proc.spawn"
+revision = 1
+name = "child process spawn"
+category = "process"
+description = """
+Starts child processes with os/exec, os.StartProcess or syscall.ForkExec.
+"""
+mbc = ["C0017"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "os/exec.Command" },
+  { function = "os/exec.CommandContext" },
+  { function = "os.StartProcess" },
+  { function = "syscall.ForkExec" },
+  { function = "syscall.StartProcess" },
+]

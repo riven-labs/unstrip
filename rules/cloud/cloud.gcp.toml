@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.gcp"
+revision = 1
+name = "Google Cloud SDK"
+category = "cloud"
+description = """
+Uses a Google Cloud client library or a Google API client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "cloud.google.com/go/*" },
+  { package = "google.golang.org/api/*" },
+]

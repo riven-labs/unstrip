@@ -1,0 +1,16 @@
+schema = 1
+id = "iface.sql.driver"
+revision = 1
+name = "SQL driver (interface)"
+category = "database"
+description = """
+An itab whose methods are exactly those of database/sql/driver.Conn or
+driver.Stmt: a SQL driver is registered.
+"""
+garble = "survives"
+
+[[match]]
+any = [
+  { itab = { methods = ["Begin", "Close", "Prepare"] } },
+  { itab = { methods = ["Close", "Exec", "NumInput", "Query"] } },
+]

@@ -1,0 +1,17 @@
+schema = 1
+id = "cloud.k8s.client"
+revision = 1
+name = "Kubernetes client"
+category = "cloud"
+description = """
+Talks to a Kubernetes API server with client-go, or uses the core and apps
+API types.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "k8s.io/client-go/*" },
+  { package = "k8s.io/api/core/*" },
+  { package = "k8s.io/api/apps/*" },
+]

@@ -1,0 +1,21 @@
+schema = 1
+id = "net.tcp"
+revision = 1
+name = "raw TCP"
+category = "network"
+description = """
+Opens TCP connections or listens with the net package.
+"""
+mbc = ["C0001"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "net.Dial" },
+  { function = "net.DialTimeout" },
+  { function = "net.DialTCP" },
+  { function = "net.(*Dialer).Dial*" },
+  { function = "net.Listen" },
+  { function = "net.ListenTCP" },
+  { function = "net.(*ListenConfig).Listen" },
+]

@@ -1,0 +1,17 @@
+schema = 1
+id = "db.redis"
+revision = 1
+name = "Redis client"
+category = "database"
+description = """
+Links a Redis client: go-redis or redigo.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/go-redis/redis*" },
+  { package = "github.com/redis/go-redis*" },
+  { package = "github.com/gomodule/redigo/redis" },
+  { package = "github.com/garyburd/redigo/redis" },
+]

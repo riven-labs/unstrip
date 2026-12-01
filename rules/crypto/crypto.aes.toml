@@ -1,0 +1,21 @@
+schema = 1
+id = "crypto.aes"
+revision = 1
+name = "AES"
+category = "crypto"
+description = """
+Encrypts or decrypts with AES through crypto/aes and crypto/cipher.
+crypto/tls links both in every TLS program; that hit is marked linked.
+"""
+mbc = ["C0027"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "crypto/aes.NewCipher" },
+  { function = "crypto/cipher.NewCBC*" },
+  { function = "crypto/cipher.NewGCM*" },
+  { function = "crypto/cipher.NewCTR" },
+  { function = "crypto/cipher.NewCFB*" },
+  { function = "crypto/cipher.NewOFB" },
+]

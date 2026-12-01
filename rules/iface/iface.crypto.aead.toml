@@ -1,0 +1,12 @@
+schema = 1
+id = "iface.crypto.aead"
+revision = 1
+name = "AEAD cipher (interface)"
+category = "crypto"
+description = """
+An itab whose methods are exactly those of crypto/cipher.AEAD.
+"""
+garble = "survives"
+
+[[match]]
+any = [{ itab = { methods = ["NonceSize", "Open", "Overhead", "Seal"] } }]

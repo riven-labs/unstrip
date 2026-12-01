@@ -1,0 +1,35 @@
+schema = 1
+id = "offensive.revshell"
+revision = 2
+name = "reverse shell shape"
+category = "execution"
+description = """
+Starts a shell by its path or file name and opens network connections. A
+reverse shell needs both; the rule cannot tell that the shell's input comes
+from the connection, and relift's call evidence can.
+"""
+attack = ["T1059"]
+garble = "no"
+
+[[match]]
+all = [
+  { string = '(?i)^(/bin/(ba|da|z)?sh|/usr/bin/(ba|z)?sh|(c:\\windows\\system32\\)?cmd\.exe|powershell\.exe|pwsh\.exe)$' },
+  { function = "os/exec.Command*" },
+]
+any = [
+  { function = "net.Dial*" },
+  { function = "net.(*Dialer).Dial*" },
+  { function = "crypto/tls.Dial*" },
+]
+
+# relift: a shell started from the program's own code.
+[[match]]
+all = [
+  { calls = { function = "os/exec.Command*", arg = '(?i)^(/bin/(ba|da|z)?sh|cmd\.exe|powershell\.exe|pwsh\.exe)$' } },
+]
+any = [
+  { function = "net.Dial*" },
+  { function = "net.(*Dialer).Dial*" },
+  { function = "crypto/tls.Dial*" },
+]
+scope = "own"

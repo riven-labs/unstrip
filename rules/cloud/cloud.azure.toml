@@ -1,0 +1,15 @@
+schema = 1
+id = "cloud.azure"
+revision = 1
+name = "Azure SDK"
+category = "cloud"
+description = """
+Uses the Azure SDK for Go or go-autorest.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/Azure/azure-sdk-for-go/*" },
+  { package = "github.com/Azure/go-autorest/*" },
+]

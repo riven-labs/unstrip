@@ -1,0 +1,18 @@
+schema = 1
+id = "offensive.shell.exec"
+revision = 1
+name = "command execution"
+category = "process"
+description = """
+Runs commands by name through os/exec. Plain library use: build tools and
+CLIs do the same. The id keeps its old namespace.
+"""
+mbc = ["C0017"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "os/exec.Command" },
+  { function = "os/exec.CommandContext" },
+  { function = "os/exec.LookPath" },
+]

@@ -1,0 +1,18 @@
+schema = 1
+id = "db.sqlite"
+revision = 1
+name = "SQLite"
+category = "database"
+description = """
+Links an SQLite engine or driver: mattn/go-sqlite3, modernc.org/sqlite or
+ncruces/go-sqlite3.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/mattn/go-sqlite3" },
+  { package = "modernc.org/sqlite*" },
+  { package = "github.com/ncruces/go-sqlite3*" },
+  { package = "github.com/glebarez/go-sqlite*" },
+]

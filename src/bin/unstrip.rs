@@ -76,9 +76,23 @@ struct Args {
     #[arg(long, help_heading = "Analysis modes")]
     strings: bool,
 
-    /// Match recovered surface against a curated pattern set ("what is this binary?").
+    /// What the binary can do: the capability rules over its names, modules,
+    /// types, itabs and string literals. Hits the standard library alone
+    /// brings in are listed apart as linked.
     #[arg(long, visible_alias = "caps", help_heading = "Analysis modes")]
     capabilities: bool,
+
+    /// The facts the capability rules read, as JSON: functions, named types,
+    /// itabs, modules, build settings, string literals, the garble verdict
+    /// and the standard library calls of the program's code.
+    #[arg(long, help_heading = "Analysis modes")]
+    facts: bool,
+
+    /// With --caps: read the capability rules in DIR too (every *.toml under
+    /// it, apart from a top-level tests/). A rule replaces a built-in one with
+    /// the same id. Repeatable.
+    #[arg(long, value_name = "DIR", help_heading = "Modifiers")]
+    rules: Vec<PathBuf>,
 
     /// Recover garble's obfuscated-to-original reflected-name dictionary.
     #[arg(long, help_heading = "Analysis modes")]
@@ -458,12 +472,13 @@ Examples
   unstrip <file> --images              Go programs inside a file or a minidump
   unstrip <dump> --base 0x140000000    a module dumped from memory
 
-Analysis modes  --info --buildinfo --types --itabs --strings --caps
+Analysis modes  --info --buildinfo --types --itabs --strings --caps --facts
                 --fingerprint --goroutines --xrefs --xref --xref-readers
                 --xref-writers --data-at --addr --addr-file --diff
                 --detect-garble --reflect-names
 Modifiers       --reflect-relabel --types-full --behavioral --show --from --to
                 --depth --strings-runs --strings-min --strings-max --own
+                --rules DIR
 Rewrite         --symbols-as <elf|pe>  [-o PATH | --in-place --yes]
 Input           --images --image N --offset OFF --base ADDR --carve PATH
 Integration     --install-plugin <ida|ghidra|binja>
@@ -691,6 +706,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         ("--types", args.types),
         ("--itabs", args.itabs),
         ("--capabilities", args.capabilities),
+        ("--facts", args.facts),
         ("--reflect-names", args.reflect_names),
         ("--fingerprint", args.fingerprint),
         ("--goroutines", args.goroutines),
@@ -706,6 +722,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         ("--dispatch-resolver", args.dispatch_resolver.is_some()),
     ];
     let mode = modes.iter().find(|(_, set)| *set).map(|(flag, _)| *flag);
+    if !args.rules.is_empty() && !args.capabilities {
+        return Err("--rules applies to --caps".into());
+    }
 
     // --own keeps the program's own code where a mode lists code or types.
     let own = match args.own {
@@ -1319,43 +1338,27 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if args.capabilities {
-        let functions = pcln.functions().unwrap_or_default();
-        let (types_v, itabs_v) = match ModuleData::locate(&bin) {
-            Ok(md) => {
-                let t = unstrip::types::recover_all(&bin, &md).unwrap_or_default();
-                let i = itabs::recover_all(&bin, &md).unwrap_or_default();
-                (t, i)
+    if args.facts || args.capabilities {
+        let facts = unstrip::capabilities::Facts::from_binary(&bin)?;
+        if args.facts {
+            match args.format {
+                OutFormat::Json => write_json(&mut out, &facts)?,
+                f => return Err(format!("--facts writes JSON, not --format {:?}", f).into()),
             }
-            Err(_) => (Vec::new(), Vec::new()),
-        };
-        let report = unstrip::capabilities::compute(&functions, &types_v, &itabs_v);
+            out.flush()?;
+            return Ok(());
+        }
+        let mut rules = unstrip::capabilities::RuleSet::builtin();
+        for dir in &args.rules {
+            rules.load_dir(dir)?;
+        }
+        let report = rules.evaluate(&facts);
+        note_capability_limits(&facts, &report);
         match args.format {
             OutFormat::Json => {
                 write_json(&mut out, &report)?;
             }
-            OutFormat::Text => {
-                if report.capabilities.is_empty() {
-                    writeln!(out, "no capabilities matched.")?;
-                } else {
-                    let mut by_cat: std::collections::BTreeMap<
-                        &str,
-                        Vec<&unstrip::capabilities::Capability>,
-                    > = std::collections::BTreeMap::new();
-                    for c in &report.capabilities {
-                        by_cat.entry(c.category).or_default().push(c);
-                    }
-                    for (cat, items) in by_cat {
-                        writeln!(out, "[{cat}]")?;
-                        for c in items {
-                            writeln!(out, "  {} [{}]", c.name, c.rule_id)?;
-                            for e in c.evidence.iter().take(3) {
-                                writeln!(out, "      {e}")?;
-                            }
-                        }
-                    }
-                }
-            }
+            OutFormat::Text => write_capabilities(&mut out, &report)?,
             f => return Err(format!("--capabilities does not support --format {:?}", f).into()),
         }
         out.flush()?;
@@ -3050,6 +3053,75 @@ fn write_literals(out: &mut impl Write, literals: &[unstrip::strings::Literal]) 
         }
     }
     Ok(())
+}
+
+/// The direct hits by category, then the linked ones on one line.
+fn write_capabilities(
+    out: &mut impl Write,
+    report: &unstrip::capabilities::CapabilityReport,
+) -> std::io::Result<()> {
+    let mut by_category: std::collections::BTreeMap<&str, Vec<&unstrip::capabilities::Capability>> =
+        std::collections::BTreeMap::new();
+    for c in report.direct() {
+        by_category.entry(c.category.as_str()).or_default().push(c);
+    }
+    if by_category.is_empty() {
+        writeln!(out, "no capabilities matched.")?;
+    }
+    for (category, items) in by_category {
+        writeln!(out, "[{category}]")?;
+        for c in items {
+            let mut ids = c.attack.clone();
+            ids.extend(c.mbc.iter().cloned());
+            match ids.is_empty() {
+                true => writeln!(out, "  {} [{}]", c.name, c.rule_id)?,
+                false => writeln!(out, "  {} [{}] {}", c.name, c.rule_id, ids.join(" "))?,
+            }
+            for e in c.evidence.iter().take(3) {
+                writeln!(out, "      {e}")?;
+            }
+        }
+    }
+    let linked: Vec<&str> = report.linked().map(|c| c.rule_id.as_str()).collect();
+    if !linked.is_empty() {
+        writeln!(
+            out,
+            "linked through the standard library only: {}",
+            linked.join(", ")
+        )?;
+    }
+    Ok(())
+}
+
+/// What --caps could not look at, on stderr: rule blocks that need relift,
+/// and how little survives garble.
+fn note_capability_limits(
+    facts: &unstrip::capabilities::Facts,
+    report: &unstrip::capabilities::CapabilityReport,
+) {
+    if facts.garbled {
+        eprintln!(
+            "note: garbled build: function and package names and the module list are hashed \
+             or gone, so the rules match on method sets, string literals and standard \
+             library names only; relift reads more of such a build"
+        );
+    }
+    if !report.unevaluated.is_empty() {
+        let names: Vec<String> = report
+            .unevaluated
+            .iter()
+            .map(|u| {
+                let blocks: Vec<String> = u.blocks.iter().map(|b| b.to_string()).collect();
+                format!("{} (match {})", u.rule_id, blocks.join(", "))
+            })
+            .collect();
+        let count: usize = report.unevaluated.iter().map(|u| u.blocks.len()).sum();
+        let blocks = if count == 1 { "block" } else { "blocks" };
+        eprintln!(
+            "note: {count} rule {blocks} not evaluated, they read facts only relift has: {}",
+            names.join(", ")
+        );
+    }
 }
 
 #[cfg(test)]

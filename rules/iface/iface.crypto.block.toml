@@ -1,0 +1,12 @@
+schema = 1
+id = "iface.crypto.block"
+revision = 1
+name = "block cipher (interface)"
+category = "crypto"
+description = """
+An itab whose methods are exactly those of crypto/cipher.Block.
+"""
+garble = "survives"
+
+[[match]]
+any = [{ itab = { methods = ["BlockSize", "Decrypt", "Encrypt"] } }]

@@ -1,0 +1,18 @@
+schema = 1
+id = "net.dns"
+revision = 1
+name = "DNS"
+category = "network"
+description = """
+Resolves names with the net package's lookups, or builds DNS messages with
+miekg/dns.
+"""
+mbc = ["C0011"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "net.Lookup*" },
+  { function = "net.(*Resolver).Lookup*" },
+  { package = "github.com/miekg/dns" },
+]

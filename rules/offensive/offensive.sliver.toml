@@ -1,0 +1,22 @@
+schema = 1
+id = "offensive.sliver"
+revision = 2
+name = "Sliver C2 implant"
+category = "c2"
+description = """
+A Sliver implant. Plain builds name Sliver's packages. On a garbled build
+the package paths are hashed, but the exported methods of the protobuf
+Envelope every Sliver message travels in keep their names.
+"""
+references = [
+  "https://github.com/BishopFox/sliver",
+]
+garble = "survives"
+
+[[match]]
+any = [{ package = "github.com/bishopfox/sliver/*" }]
+
+[[match]]
+all = [
+  { method_set = ["GetData", "GetID", "GetType", "GetUnknownMessageType"] },
+]

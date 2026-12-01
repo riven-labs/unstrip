@@ -1,0 +1,15 @@
+schema = 1
+id = "container.docker"
+revision = 1
+name = "Docker client"
+category = "containers"
+description = """
+Talks to a Docker engine with the Docker or Moby client.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/docker/docker/client" },
+  { package = "github.com/moby/moby/client" },
+]

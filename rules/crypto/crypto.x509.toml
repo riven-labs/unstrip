@@ -1,0 +1,20 @@
+schema = 1
+id = "crypto.x509"
+revision = 1
+name = "X.509 / PKI"
+category = "crypto"
+description = """
+Parses or creates X.509 certificates. crypto/tls links crypto/x509 in every
+TLS program; that hit is marked linked.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "crypto/x509.Parse*" },
+  { function = "crypto/x509.Create*" },
+  { function = "crypto/x509.NewCertPool" },
+  { function = "crypto/x509.SystemCertPool" },
+  { function = "crypto/x509.MarshalPKCS*" },
+  { function = "crypto/x509.MarshalPKIX*" },
+]

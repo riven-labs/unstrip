@@ -1,0 +1,22 @@
+schema = 1
+id = "crypto.tls"
+revision = 1
+name = "TLS client/server"
+category = "crypto"
+description = """
+Speaks TLS with crypto/tls. An HTTPS client links it through net/http; that
+hit is marked linked.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "crypto/tls.Dial*" },
+  { function = "crypto/tls.Listen" },
+  { function = "crypto/tls.Client" },
+  { function = "crypto/tls.Server" },
+  { function = "crypto/tls.NewListener" },
+  { function = "crypto/tls.(*Dialer).Dial*" },
+  { function = "crypto/tls.LoadX509KeyPair" },
+  { function = "crypto/tls.X509KeyPair" },
+]

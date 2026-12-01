@@ -1,0 +1,17 @@
+schema = 1
+id = "serde.protobuf"
+revision = 1
+name = "Protocol Buffers"
+category = "serialization"
+description = """
+Uses Protocol Buffers through google.golang.org/protobuf or the older
+github.com/golang/protobuf.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "google.golang.org/protobuf/proto" },
+  { package = "github.com/golang/protobuf/proto" },
+  { package = "github.com/gogo/protobuf/proto" },
+]

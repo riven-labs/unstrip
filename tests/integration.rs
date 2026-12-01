@@ -1440,30 +1440,33 @@ fn python_string(s: &str) -> Option<(String, &str)> {
 
 #[test]
 fn capabilities_detects_cobra_dep() {
-    // depsdemo links cobra and only cobra. The capability set should
-    // include "shell command execution" via os/exec.Command which cobra
-    // imports for shell completion. (If the set comes back empty
-    // entirely, the matcher's broken.)
+    // depsdemo links cobra and only cobra. cobra opens files for shell
+    // completion, so the set is not empty; an empty set means the matcher
+    // is broken.
     let Some(path) = fixture("depsdemo.linux-amd64.stripped") else {
         return;
     };
     let bin = GoBinary::open(&path).expect("open");
-    let pcln = Pclntab::parse(&bin).expect("parse");
-    let funcs = pcln.functions().expect("funcs");
-    let md = unstrip::ModuleData::locate(&bin).expect("md");
-    let types_v = unstrip::types::recover_all(&bin, &md).expect("types");
-    let itabs_v = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
-    let report = unstrip::capabilities::compute(&funcs, &types_v, &itabs_v);
+    let facts = unstrip::capabilities::Facts::from_binary(&bin).expect("facts");
+    assert!(
+        facts
+            .modules
+            .iter()
+            .any(|m| m.path == "github.com/spf13/cobra"),
+        "the build info lists cobra"
+    );
+    let report = unstrip::capabilities::compute(&facts);
     assert!(
         !report.capabilities.is_empty(),
         "real Go binary should match at least one capability"
     );
     for cap in &report.capabilities {
         assert!(
-            !cap.rule_id.is_empty(),
-            "capability {:?} should carry a non-empty rule_id",
+            cap.rule_id.contains('.'),
+            "{:?} has a dotted rule id",
             cap.name
         );
+        assert_eq!(cap.source, "builtin");
     }
 }
 
@@ -1480,14 +1483,39 @@ fn capabilities_hello_world_fires_nothing() {
             continue;
         };
         let bin = GoBinary::open(&path).expect("open");
-        let pcln = Pclntab::parse(&bin).expect("parse");
-        let funcs = pcln.functions().expect("funcs");
-        let md = unstrip::ModuleData::locate(&bin).expect("md");
-        let types_v = unstrip::types::recover_all(&bin, &md).expect("types");
-        let itabs_v = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
-        let report = unstrip::capabilities::compute(&funcs, &types_v, &itabs_v);
-        let ids: Vec<&str> = report.capabilities.iter().map(|c| c.rule_id).collect();
+        let facts = unstrip::capabilities::Facts::from_binary(&bin).expect("facts");
+        let report = unstrip::capabilities::compute(&facts);
+        let ids: Vec<&str> = report
+            .capabilities
+            .iter()
+            .map(|c| c.rule_id.as_str())
+            .collect();
         assert!(ids.is_empty(), "{name}: hello world fired {ids:?}");
+    }
+}
+
+#[test]
+fn capabilities_mark_what_tls_brings_in_as_linked() {
+    // beacon calls AES-GCM itself and reaches TLS only through its HTTP
+    // client, which brings RSA, ECDSA and X.509 with it.
+    let Some(path) = fixture("beacon.linux-amd64.stripped") else {
+        return;
+    };
+    let bin = GoBinary::open(&path).expect("open");
+    let facts = unstrip::capabilities::Facts::from_binary(&bin).expect("facts");
+    let report = unstrip::capabilities::compute(&facts);
+    let scope = |id: &str| {
+        report
+            .capabilities
+            .iter()
+            .find(|c| c.rule_id == id)
+            .map(|c| c.scope)
+    };
+    use unstrip::capabilities::HitScope;
+    assert_eq!(scope("crypto.aes"), Some(HitScope::Direct));
+    assert_eq!(scope("net.http.client"), Some(HitScope::Direct));
+    for id in ["crypto.rsa", "crypto.ecdsa", "crypto.x509", "crypto.tls"] {
+        assert_eq!(scope(id), Some(HitScope::Linked), "{id}");
     }
 }
 

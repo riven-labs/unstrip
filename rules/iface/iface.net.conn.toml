@@ -1,0 +1,15 @@
+schema = 1
+id = "iface.net.conn"
+revision = 1
+name = "network connection (net.Conn)"
+category = "network"
+description = """
+An itab whose methods are exactly those of net.Conn: some type is used as a
+network connection.
+"""
+garble = "survives"
+
+[[match]]
+any = [
+  { itab = { methods = ["Close", "LocalAddr", "Read", "RemoteAddr", "SetDeadline", "SetReadDeadline", "SetWriteDeadline", "Write"] } },
+]

@@ -1,0 +1,17 @@
+schema = 1
+id = "crypto.ecdsa"
+revision = 1
+name = "ECDSA"
+category = "crypto"
+description = """
+Signs or verifies with ECDSA, or generates an ECDSA key. crypto/tls links
+crypto/ecdsa in every TLS program; that hit is marked linked.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { function = "crypto/ecdsa.Sign*" },
+  { function = "crypto/ecdsa.Verify*" },
+  { function = "crypto/ecdsa.GenerateKey" },
+]

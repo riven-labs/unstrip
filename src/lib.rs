@@ -16,7 +16,6 @@ pub mod goresym;
 pub mod goroutines;
 pub mod inline;
 pub mod itabs;
-pub mod itabsig;
 pub mod moduledata;
 pub mod origin;
 pub mod output;

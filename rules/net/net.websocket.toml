@@ -1,0 +1,19 @@
+schema = 1
+id = "net.websocket"
+revision = 1
+name = "WebSocket"
+category = "network"
+description = """
+Speaks WebSocket through gorilla/websocket, nhooyr.io/websocket
+(coder/websocket) or golang.org/x/net/websocket.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/gorilla/websocket" },
+  { package = "nhooyr.io/websocket*" },
+  { package = "github.com/coder/websocket*" },
+  { package = "golang.org/x/net/websocket" },
+  { package = "github.com/gobwas/ws*" },
+]

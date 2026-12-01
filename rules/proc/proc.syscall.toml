@@ -1,0 +1,23 @@
+schema = 1
+id = "proc.syscall"
+revision = 1
+name = "syscall direct invocation"
+category = "process"
+description = """
+Makes system calls or calls procedures it loads itself, through
+golang.org/x/sys or syscall's DLL procedures. syscall.Syscall and
+syscall.SyscallN are not evidence: the runtime and os link them in every
+program.
+"""
+attack = ["T1106"]
+garble = "no"
+
+[[match]]
+any = [
+  { function = "golang.org/x/sys/unix.Syscall*" },
+  { function = "golang.org/x/sys/unix.RawSyscall*" },
+  { function = "golang.org/x/sys/windows.(*LazyProc).Call" },
+  { function = "golang.org/x/sys/windows.(*Proc).Call" },
+  { function = "syscall.(*LazyProc).Call" },
+  { function = "syscall.(*Proc).Call" },
+]

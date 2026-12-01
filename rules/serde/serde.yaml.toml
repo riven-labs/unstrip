@@ -1,0 +1,17 @@
+schema = 1
+id = "serde.yaml"
+revision = 1
+name = "YAML"
+category = "serialization"
+description = """
+Encodes or decodes YAML.
+"""
+garble = "no"
+
+[[match]]
+any = [
+  { package = "gopkg.in/yaml.v*" },
+  { package = "sigs.k8s.io/yaml" },
+  { package = "github.com/goccy/go-yaml" },
+  { package = "go.yaml.in/yaml/*" },
+]
