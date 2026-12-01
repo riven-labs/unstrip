@@ -109,7 +109,7 @@ fn header_disagrees(bin: &GoBinary, quantum: u8, ptrsize: u8) -> bool {
         Arch::X86_64 | Arch::X86 => quantum != 1,
         Arch::Aarch64 | Arch::Arm => quantum != 4,
         // Other architectures use 1, 2, or 4; no single value to hold them to.
-        Arch::Other => false,
+        _ => false,
     }
 }
 
@@ -208,7 +208,7 @@ fn go_prologue(arch: Arch, code: &[u8]) -> Option<bool> {
                 && code[2] == 0x40
                 && code[3] == 0xf9
         }
-        Arch::Arm | Arch::Other => return None,
+        _ => return None,
     })
 }
 

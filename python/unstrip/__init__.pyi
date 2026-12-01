@@ -75,7 +75,24 @@ class Binary:
     @property
     def container(self) -> _Literal["ELF", "PE", "Mach-O"]: ...
     @property
-    def arch(self) -> _Literal["amd64", "arm64", "386", "arm", "other"]: ...
+    def arch(
+        self,
+    ) -> _Literal[
+        "amd64",
+        "arm64",
+        "386",
+        "arm",
+        "mips",
+        "mipsle",
+        "mips64",
+        "mips64le",
+        "ppc64",
+        "ppc64le",
+        "riscv64",
+        "s390x",
+        "loong64",
+        "other",
+    ]: ...
     @property
     def pointer_size(self) -> int: ...
     @property

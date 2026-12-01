@@ -229,7 +229,7 @@ fn elf_headers(bytes: &[u8]) -> Option<Headers> {
     let lowest = seg.loads.iter().map(|ph| ph.p_vaddr).min()?;
     Some(Headers {
         container: Container::Elf,
-        arch: super::elf_arch(seg.e_machine),
+        arch: super::elf_arch(seg.e_machine, seg.is_64, seg.little_endian),
         little_endian: seg.little_endian,
         ptr_size: if seg.is_64 { 8 } else { 4 },
         image_base: lowest & !(PAGE - 1),

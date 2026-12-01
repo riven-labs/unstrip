@@ -221,7 +221,7 @@ def test_a_file_without_go_raises_with_the_reason():
 
 def test_strings_raise_where_no_scanner_reads_the_code():
     binary = fixture("featureset.linux-s390x.stripped")
-    assert binary.arch == "other"
+    assert binary.arch == "s390x"
     with pytest.raises(unstrip.UnstripError, match="no instruction scanner"):
         binary.strings()
 

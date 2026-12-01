@@ -40,6 +40,21 @@ pub enum Arch {
     Aarch64,
     X86,
     Arm,
+    /// 32-bit MIPS, big-endian.
+    Mips,
+    /// 32-bit MIPS, little-endian.
+    Mipsle,
+    /// 64-bit MIPS, big-endian.
+    Mips64,
+    /// 64-bit MIPS, little-endian.
+    Mips64le,
+    /// 64-bit POWER, big-endian.
+    Ppc64,
+    /// 64-bit POWER, little-endian.
+    Ppc64le,
+    Riscv64,
+    S390x,
+    Loong64,
     Other,
 }
 
@@ -50,6 +65,15 @@ impl Arch {
             Arch::Aarch64 => "arm64",
             Arch::X86 => "386",
             Arch::Arm => "arm",
+            Arch::Mips => "mips",
+            Arch::Mipsle => "mipsle",
+            Arch::Mips64 => "mips64",
+            Arch::Mips64le => "mips64le",
+            Arch::Ppc64 => "ppc64",
+            Arch::Ppc64le => "ppc64le",
+            Arch::Riscv64 => "riscv64",
+            Arch::S390x => "s390x",
+            Arch::Loong64 => "loong64",
             Arch::Other => "other",
         }
     }
@@ -547,12 +571,27 @@ fn describe(bytes: &[u8], skip: &[usize]) -> Result<Described> {
     }
 }
 
-fn elf_arch(e_machine: u16) -> Arch {
-    match e_machine {
-        goblin::elf::header::EM_X86_64 => Arch::X86_64,
-        goblin::elf::header::EM_AARCH64 => Arch::Aarch64,
-        goblin::elf::header::EM_386 => Arch::X86,
-        goblin::elf::header::EM_ARM => Arch::Arm,
+/// The architecture an ELF header names. MIPS and POWER are told apart by
+/// word size and byte order, as GOARCH tells them apart.
+fn elf_arch(e_machine: u16, is_64: bool, little_endian: bool) -> Arch {
+    use goblin::elf::header::{
+        EM_386, EM_AARCH64, EM_ARM, EM_MIPS, EM_PPC64, EM_RISCV, EM_S390, EM_X86_64,
+    };
+    const EM_LOONGARCH: u16 = 258;
+    match (e_machine, is_64, little_endian) {
+        (EM_X86_64, ..) => Arch::X86_64,
+        (EM_AARCH64, ..) => Arch::Aarch64,
+        (EM_386, ..) => Arch::X86,
+        (EM_ARM, ..) => Arch::Arm,
+        (EM_MIPS, false, false) => Arch::Mips,
+        (EM_MIPS, false, true) => Arch::Mipsle,
+        (EM_MIPS, true, false) => Arch::Mips64,
+        (EM_MIPS, true, true) => Arch::Mips64le,
+        (EM_PPC64, true, false) => Arch::Ppc64,
+        (EM_PPC64, true, true) => Arch::Ppc64le,
+        (EM_RISCV, true, true) => Arch::Riscv64,
+        (EM_S390, true, false) => Arch::S390x,
+        (EM_LOONGARCH, true, true) => Arch::Loong64,
         _ => Arch::Other,
     }
 }
@@ -573,7 +612,7 @@ fn describe_elf_segments(bytes: &[u8], skip: &[usize]) -> Option<Result<Describe
             let addr = addr_for_offset(&sections, off).unwrap_or(0);
             Described {
                 container: Container::Elf,
-                arch: elf_arch(seg.e_machine),
+                arch: elf_arch(seg.e_machine, seg.is_64, little_endian),
                 little_endian,
                 ptr_size: if seg.is_64 { 8 } else { 4 },
                 sections,
@@ -589,8 +628,8 @@ fn describe_elf_segments(bytes: &[u8], skip: &[usize]) -> Option<Result<Describe
 }
 
 fn describe_elf(bytes: &[u8], elf: goblin::elf::Elf<'_>, skip: &[usize]) -> Result<Described> {
-    let arch = elf_arch(elf.header.e_machine);
     let little_endian = elf.little_endian;
+    let arch = elf_arch(elf.header.e_machine, elf.is_64, little_endian);
     let ptr_size = if elf.is_64 { 8 } else { 4 };
 
     let mut sections = Vec::new();
