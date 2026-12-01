@@ -82,9 +82,9 @@ while read -r name dir goos goarch compiler; do
     echo "building $name"
     case "$compiler" in
         go) (cd "$dir" && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-                "$GO" build -trimpath -ldflags='-s -w' -o "$bin" .) ;;
+                "$GO" build -trimpath -buildvcs=false -ldflags='-s -w' -o "$bin" .) ;;
         garble) (cd "$dir" && CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch \
-                "$GARBLE" -seed="$SEED" build -ldflags='-s -w' -o "$bin" .) ;;
+                "$GARBLE" -seed="$SEED" build -buildvcs=false -ldflags='-s -w' -o "$bin" .) ;;
     esac
     "$UNSTRIP" --facts "$bin" | gzip -9n > "facts/$name.json.gz"
 done <<< "$BUILDS"
