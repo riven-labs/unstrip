@@ -1109,6 +1109,52 @@ fn closure_stores(
                 }
             }
         }
+        Decoded::Risc(isa, insns) => {
+            use risc::{Kind, Src};
+
+            let span = (
+                func.address,
+                func.address.saturating_add(func.size.unwrap_or(0)),
+            );
+            let word = u8::try_from(bin.pointer_size()).unwrap_or(8);
+            let sp = isa.sp();
+            let mut regs = [Val::Unknown; 32];
+            for (pc, insn) in insns {
+                match insn.kind {
+                    Kind::Store {
+                        base,
+                        offset: 0,
+                        src: Src::Reg(src),
+                        width,
+                        writeback: false,
+                    } if base != sp && width == word => {
+                        if let Val::Addr { target, .. } = risc::settle(regs[src as usize % 32]) {
+                            stored(Some(target), &mut window);
+                        }
+                    }
+                    Kind::Call { target } => {
+                        if target.is_some_and(|t| spawners.contains_key(&t)) {
+                            res.insert(pc, std::mem::take(&mut window));
+                        }
+                        regs = [Val::Unknown; 32];
+                    }
+                    Kind::Jump { .. } | Kind::Ret => regs = [Val::Unknown; 32],
+                    kind => {
+                        let pool = |addr, width| risc::pool_value(bin, span, addr, width, pc);
+                        let read = |r: u8| regs[r as usize % 32];
+                        let set = risc::value(isa, pc, kind, read, pool);
+                        for (r, reg) in regs.iter_mut().enumerate() {
+                            if kind.writes() & (1 << r) != 0 {
+                                *reg = Val::Unknown;
+                            }
+                        }
+                        if let Some((dst, val)) = set {
+                            regs[dst as usize % 32] = val;
+                        }
+                    }
+                }
+            }
+        }
         Decoded::None => (),
     }
     let mut all: Vec<u64> = res.values().flatten().copied().collect();
@@ -1139,6 +1185,13 @@ fn wrapper_call<'f>(
             .iter()
             .filter_map(|(pc, kind)| match kind {
                 arm64::Kind::Call { target } => Some((*pc, *target)),
+                _ => None,
+            })
+            .collect(),
+        Decoded::Risc(_, insns) => insns
+            .iter()
+            .filter_map(|(pc, insn)| match insn.kind {
+                risc::Kind::Call { target } => Some((*pc, target)),
                 _ => None,
             })
             .collect(),
@@ -1184,6 +1237,7 @@ enum WrapperCall<'f> {
 enum Decoded {
     X86(Vec<(u64, x86::Insn)>),
     Arm64(Vec<(u64, arm64::Kind)>),
+    Risc(risc::Isa, Vec<(u64, risc::Insn)>),
     None,
 }
 
@@ -1226,7 +1280,10 @@ fn decode_function(bin: &GoBinary, func: &Function) -> Decoded {
                 .collect();
             Decoded::Arm64(insns)
         }
-        _ => Decoded::None,
+        arch => match risc::Isa::of(arch) {
+            Some(isa) => Decoded::Risc(isa, risc::decode_function(isa, code, func.address)),
+            None => Decoded::None,
+        },
     }
 }
 

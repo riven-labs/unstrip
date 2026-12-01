@@ -186,8 +186,9 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   to 1.27) for those architectures, the call graph (10,007 to 46,093 calls
   a build) and the 2,296 goroutine spawn sites were exactly the ones
   `go tool objdump` shows (on mips, which objdump does not decode, every
-  `JAL` in the function), each of the 318 resolved spawn targets was right,
-  all 8,447 itabs were reachable, every reported literal was one the
+  `JAL` in the function), a `go` or `defer` closure resolves through its
+  wrapper as on amd64 (every statement of `testdata/spawns.go` as on
+  amd64), all 8,447 itabs were reachable, every reported literal was one the
   compiler emitted with 88 to 97% of the uses found, and every address
   the code's relocations name was a data reference (or the field past it
   that the access reads).

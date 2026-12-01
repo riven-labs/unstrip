@@ -353,6 +353,9 @@ build_spawns "$GO" linux   amd64 spawns.linux-amd64.stripped
 build_spawns "$GO" linux   arm64 spawns.linux-arm64.stripped
 build_spawns "$GO" linux   386   spawns.linux-386.stripped
 build_spawns "$GO" windows amd64 spawns.windows-amd64.stripped.exe
+for goarch in arm mips mipsle mips64 mips64le ppc64 ppc64le riscv64; do
+    build_spawns "$GO" linux $goarch "spawns.linux-$goarch.stripped"
+done
 for version in 1.17.13 1.20.14 1.21.13; do
     tag=go$(echo "$version" | cut -d. -f1-2 | tr -d .)
     if command -v "go$version" >/dev/null 2>&1; then

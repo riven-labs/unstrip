@@ -105,6 +105,14 @@ fn go_and_defer_statements_resolve_through_their_wrappers() {
         "spawns.linux-arm64.stripped",
         "spawns.linux-386.stripped",
         "spawns.windows-amd64.stripped.exe",
+        "spawns.linux-arm.stripped",
+        "spawns.linux-mips.stripped",
+        "spawns.linux-mipsle.stripped",
+        "spawns.linux-mips64.stripped",
+        "spawns.linux-mips64le.stripped",
+        "spawns.linux-ppc64.stripped",
+        "spawns.linux-ppc64le.stripped",
+        "spawns.linux-riscv64.stripped",
     ] {
         let Some(path) = fixture(name) else {
             continue;
