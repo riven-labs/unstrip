@@ -1,0 +1,25 @@
+schema = 1
+id = "execution.wmi"
+revision = 1
+name = "WMI queries"
+category = "execution"
+description = """
+Queries Windows Management Instrumentation, through a WMI library or with a
+WQL query naming a Win32_ class.
+"""
+attack = ["T1047"]
+references = [
+  "https://github.com/yusufpapurcu/wmi",
+  "https://github.com/StackExchange/wmi",
+]
+garble = "survives"
+
+[[match]]
+any = [
+  { package = "github.com/yusufpapurcu/wmi" },
+  { package = "github.com/StackExchange/wmi" },
+  { package = "github.com/microsoft/wmi/*" },
+]
+
+[[match]]
+all = [{ string = '(?i)\bselect\b.+\bfrom\s+win32_' }]

@@ -1,0 +1,18 @@
+schema = 1
+id = "net.quic"
+revision = 1
+name = "QUIC"
+category = "network"
+description = """
+Speaks QUIC (and HTTP/3) through quic-go.
+"""
+references = [
+  "https://github.com/quic-go/quic-go",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/quic-go/quic-go" },
+  { package = "github.com/lucas-clemente/quic-go" },
+]

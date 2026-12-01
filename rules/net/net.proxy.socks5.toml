@@ -1,0 +1,21 @@
+schema = 1
+id = "net.proxy.socks5"
+revision = 1
+name = "SOCKS5 proxy"
+category = "network"
+description = """
+Serves SOCKS5 through a SOCKS server library.
+"""
+attack = ["T1090"]
+references = [
+  "https://github.com/armon/go-socks5",
+  "https://github.com/things-go/go-socks5",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/armon/go-socks5" },
+  { package = "github.com/things-go/go-socks5" },
+  { package = "github.com/txthinking/socks5" },
+]

@@ -1,0 +1,21 @@
+schema = 1
+id = "collection.wallet"
+revision = 1
+name = "cryptocurrency wallet files"
+category = "collection"
+description = """
+Names the data of desktop cryptocurrency wallets or a wallet browser
+extension: wallet.dat, Exodus, Electrum's wallets directory, MetaMask's
+extension id.
+"""
+attack = ["T1005"]
+garble = "survives"
+
+[[match]]
+any = [
+  { string = '(?i)(^|[\\/])wallet\.dat$' },
+  { string = '(?i)(^|[\\/])exodus\.wallet$' },
+  { string = "(?i)^Electrum$" },
+  { string = '(?i)electrum[\\/]+wallets' },
+  { string = "^nkbihfbeogaeaoehlefnkodbefgpgknn$" },
+]

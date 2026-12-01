@@ -1,0 +1,34 @@
+schema = 1
+id = "collection.screen.capture"
+revision = 1
+name = "screen capture"
+category = "collection"
+description = """
+Captures the screen through a screenshot library.
+"""
+attack = ["T1113"]
+mbc = ["E1113"]
+references = [
+  "https://github.com/kbinani/screenshot",
+  "https://github.com/kirides/screencapture",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/kbinani/screenshot" },
+  { package = "github.com/kirides/screencapture*" },
+  { package = "github.com/vova616/screenshot" },
+]
+
+# relift: GDI capture through APIs the program resolves itself.
+[[match]]
+all = [
+  { winapi = "BitBlt" },
+  { winapi = "CreateCompatibleBitmap" },
+]
+any = [
+  { winapi = "GetDC" },
+  { winapi = "GetWindowDC" },
+  { winapi = "GetDesktopWindow" },
+]

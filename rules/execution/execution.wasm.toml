@@ -1,0 +1,18 @@
+schema = 1
+id = "execution.wasm"
+revision = 1
+name = "embedded WebAssembly runtime"
+category = "execution"
+description = """
+Runs WebAssembly modules in-process with wazero or wasmer-go.
+"""
+references = [
+  "https://github.com/tetratelabs/wazero",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/tetratelabs/wazero" },
+  { package = "github.com/wasmerio/wasmer-go/*" },
+]

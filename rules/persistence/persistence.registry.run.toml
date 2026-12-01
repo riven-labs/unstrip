@@ -1,0 +1,16 @@
+schema = 1
+id = "persistence.registry.run"
+revision = 1
+name = "Run key"
+category = "persistence"
+description = """
+Names a Run or RunOnce registry key, where Windows finds programs to start
+at logon.
+"""
+attack = ["T1547.001"]
+garble = "survives"
+
+[[match]]
+any = [
+  { string = '(?i)software\\+microsoft\\+windows\\+currentversion\\+run(once)?\\*$' },
+]

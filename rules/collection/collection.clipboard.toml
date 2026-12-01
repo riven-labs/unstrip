@@ -1,0 +1,28 @@
+schema = 1
+id = "collection.clipboard"
+revision = 1
+name = "clipboard access"
+category = "collection"
+description = """
+Reads or writes the clipboard through a clipboard library.
+"""
+attack = ["T1115"]
+references = [
+  "https://github.com/atotto/clipboard",
+  "https://github.com/golang-design/clipboard",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/atotto/clipboard" },
+  { package = "golang.design/x/clipboard" },
+  { package = "github.com/d-tsuji/clipboard" },
+]
+
+# relift: the clipboard APIs resolved by the program.
+[[match]]
+all = [
+  { winapi = "OpenClipboard" },
+  { winapi = "GetClipboardData" },
+]

@@ -1,0 +1,16 @@
+schema = 1
+id = "net.ton"
+revision = 1
+name = "TON blockchain client"
+category = "network"
+description = """
+Talks to the TON network through tonutils-go: liteservers, ADNL, DHT or
+smart contract reads.
+"""
+references = [
+  "https://github.com/xssnick/tonutils-go",
+]
+garble = "no"
+
+[[match]]
+any = [{ package = "github.com/xssnick/tonutils-go/*" }]

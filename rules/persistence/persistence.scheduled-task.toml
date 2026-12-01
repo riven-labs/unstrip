@@ -1,0 +1,23 @@
+schema = 1
+id = "persistence.scheduled-task"
+revision = 1
+name = "scheduled task"
+category = "persistence"
+description = """
+Manages Windows scheduled tasks, through the task scheduler COM API with
+taskmaster or by running schtasks.
+"""
+attack = ["T1053.005"]
+references = [
+  "https://github.com/capnspacehook/taskmaster",
+]
+garble = "survives"
+
+[[match]]
+any = [{ package = "github.com/capnspacehook/taskmaster" }]
+
+[[match]]
+any = [
+  { string = '(?i)^schtasks(\.exe)?$' },
+  { string = '(?i)\bschtasks(\.exe)?\s+/(create|change|run|delete)\b' },
+]

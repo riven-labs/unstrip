@@ -1,0 +1,15 @@
+schema = 1
+id = "net.tls.mimicry"
+revision = 1
+name = "TLS fingerprint mimicry"
+category = "network"
+description = """
+Sends a TLS ClientHello shaped like a browser's through utls.
+"""
+references = [
+  "https://github.com/refraction-networking/utls",
+]
+garble = "no"
+
+[[match]]
+any = [{ package = "github.com/refraction-networking/utls" }]

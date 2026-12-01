@@ -1,0 +1,26 @@
+schema = 1
+id = "discovery.machine-id"
+revision = 1
+name = "machine identifier"
+category = "discovery"
+description = """
+Reads the machine's install identifier: MachineGuid on Windows,
+/etc/machine-id on Linux, IOPlatformUUID on macOS, through machineid or by
+name.
+"""
+attack = ["T1082"]
+mbc = ["E1082"]
+references = [
+  "https://github.com/denisbrodbeck/machineid",
+]
+garble = "survives"
+
+[[match]]
+any = [{ package = "github.com/denisbrodbeck/machineid" }]
+
+[[match]]
+any = [
+  { string = "^MachineGuid$" },
+  { string = "^(/var/lib/dbus|/etc)/machine-id$" },
+  { string = "^IOPlatformUUID$" },
+]

@@ -1,0 +1,15 @@
+schema = 1
+id = "discovery.registry"
+revision = 1
+name = "registry access"
+category = "discovery"
+description = """
+Opens registry keys through golang.org/x/sys/windows/registry. The standard
+library's own internal/syscall/windows/registry is not evidence.
+"""
+attack = ["T1012"]
+mbc = ["C0036"]
+garble = "no"
+
+[[match]]
+any = [{ package = "golang.org/x/sys/windows/registry" }]

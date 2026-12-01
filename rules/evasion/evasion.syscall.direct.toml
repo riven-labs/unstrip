@@ -1,0 +1,17 @@
+schema = 1
+id = "evasion.syscall.direct"
+revision = 1
+name = "direct system calls"
+category = "evasion"
+description = """
+Reads system call numbers from ntdll and issues the calls itself, past user-
+mode hooks, through BananaPhone.
+"""
+attack = ["T1106"]
+references = [
+  "https://github.com/C-Sto/BananaPhone",
+]
+garble = "no"
+
+[[match]]
+any = [{ package = "github.com/C-Sto/BananaPhone/*" }]

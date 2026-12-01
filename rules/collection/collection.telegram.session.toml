@@ -1,0 +1,19 @@
+schema = 1
+id = "collection.telegram.session"
+revision = 1
+name = "Telegram session files"
+category = "collection"
+description = """
+Names the tdata directory where Telegram Desktop keeps its session.
+"""
+attack = ["T1005"]
+garble = "survives"
+
+[[match]]
+any = [{ string = '(?i)telegram desktop[\\/]+tdata' }]
+
+[[match]]
+all = [
+  { string = "^tdata$" },
+  { string = "(?i)^telegram desktop$" },
+]

@@ -1,0 +1,24 @@
+schema = 1
+id = "discovery.system.info"
+revision = 1
+name = "system information"
+category = "discovery"
+description = """
+Reads host, CPU, memory or disk information through gopsutil or go-sysinfo.
+"""
+attack = ["T1082"]
+mbc = ["E1082"]
+references = [
+  "https://github.com/shirou/gopsutil",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/shirou/gopsutil*/host" },
+  { package = "github.com/shirou/gopsutil*/cpu" },
+  { package = "github.com/shirou/gopsutil*/mem" },
+  { package = "github.com/shirou/gopsutil*/disk" },
+  { package = "github.com/elastic/go-sysinfo" },
+  { package = "github.com/zcalusic/sysinfo" },
+]

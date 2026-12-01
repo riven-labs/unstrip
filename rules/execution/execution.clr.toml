@@ -1,0 +1,21 @@
+schema = 1
+id = "execution.clr"
+revision = 1
+name = ".NET CLR hosting"
+category = "execution"
+description = """
+Loads the .NET runtime into the process to run assemblies from memory,
+through go-clr.
+"""
+attack = ["T1620"]
+references = [
+  "https://github.com/Ne0nd0g/go-clr",
+  "https://github.com/ropnop/go-clr",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/Ne0nd0g/go-clr" },
+  { package = "github.com/ropnop/go-clr" },
+]

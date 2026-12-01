@@ -1,0 +1,21 @@
+schema = 1
+id = "discovery.process"
+revision = 1
+name = "process listing"
+category = "discovery"
+description = """
+Lists running processes through gopsutil's process package or go-ps.
+"""
+attack = ["T1057"]
+references = [
+  "https://github.com/shirou/gopsutil",
+  "https://github.com/mitchellh/go-ps",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/shirou/gopsutil*/process" },
+  { package = "github.com/mitchellh/go-ps" },
+  { package = "github.com/keybase/go-ps" },
+]

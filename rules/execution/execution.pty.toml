@@ -1,0 +1,22 @@
+schema = 1
+id = "execution.pty"
+revision = 1
+name = "pseudo-terminal"
+category = "execution"
+description = """
+Runs a command on a pseudo-terminal or a Windows pseudo console, as an
+interactive remote shell does.
+"""
+attack = ["T1059"]
+references = [
+  "https://github.com/creack/pty",
+  "https://github.com/UserExistsError/conpty",
+]
+garble = "no"
+
+[[match]]
+any = [
+  { package = "github.com/creack/pty" },
+  { package = "github.com/UserExistsError/conpty" },
+  { package = "github.com/ActiveState/termtest/conpty" },
+]
