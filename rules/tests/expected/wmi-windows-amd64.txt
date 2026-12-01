@@ -1,0 +1,3 @@
+direct execution.com.ole
+direct execution.wmi
+direct proc.syscall

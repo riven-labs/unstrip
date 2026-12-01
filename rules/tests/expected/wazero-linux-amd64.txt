@@ -1,0 +1,7 @@
+direct execution.wasm
+direct fs.dir.walk
+direct fs.file.rw
+direct iface.net.conn
+direct net.tcp
+direct proc.syscall
+linked net.dns

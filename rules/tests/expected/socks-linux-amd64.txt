@@ -1,0 +1,5 @@
+direct iface.net.conn
+direct net.proxy.socks5
+direct net.tcp
+linked fs.file.rw
+linked net.dns

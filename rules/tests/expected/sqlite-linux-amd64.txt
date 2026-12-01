@@ -1,0 +1,5 @@
+direct db.sql
+direct db.sqlite
+direct fs.file.rw
+direct iface.sql.driver
+direct proc.syscall

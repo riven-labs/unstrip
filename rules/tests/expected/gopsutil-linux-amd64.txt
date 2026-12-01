@@ -1,0 +1,7 @@
+direct discovery.process
+direct discovery.system.info
+direct fs.dir.walk
+direct fs.file.rw
+direct offensive.shell.exec
+direct proc.spawn
+direct proc.syscall

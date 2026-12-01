@@ -1,0 +1,2 @@
+direct discovery.machine-id
+direct fs.file.rw

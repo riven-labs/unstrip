@@ -1,0 +1,2 @@
+direct fs.dir.walk
+direct fs.file.rw

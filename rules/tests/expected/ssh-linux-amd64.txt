@@ -1,0 +1,10 @@
+direct crypto.aes
+direct crypto.ecdsa
+direct crypto.rsa
+direct iface.crypto.aead
+direct iface.crypto.block
+direct iface.net.conn
+direct iface.ssh
+direct net.tcp
+linked fs.file.rw
+linked net.dns

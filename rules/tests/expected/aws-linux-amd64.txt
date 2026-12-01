@@ -1,0 +1,17 @@
+direct cloud.aws.ec2
+direct cloud.aws.iam
+direct cloud.aws.s3
+direct cloud.aws.sts
+direct iface.net.conn
+linked crypto.aes
+linked crypto.ecdsa
+linked crypto.rsa
+linked crypto.tls
+linked crypto.x509
+linked fs.dir.walk
+linked fs.file.rw
+linked iface.crypto.aead
+linked iface.crypto.block
+linked net.dns
+linked net.http.client
+linked net.tcp

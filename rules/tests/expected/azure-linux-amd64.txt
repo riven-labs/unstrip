@@ -1,0 +1,14 @@
+direct cloud.azure
+direct crypto.tls
+direct iface.net.conn
+linked crypto.aes
+linked crypto.ecdsa
+linked crypto.rsa
+linked crypto.x509
+linked fs.dir.walk
+linked fs.file.rw
+linked iface.crypto.aead
+linked iface.crypto.block
+linked net.dns
+linked net.http.client
+linked net.tcp

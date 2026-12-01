@@ -1,0 +1,12 @@
+direct iface.net.conn
+direct net.tcp
+direct net.websocket
+linked crypto.aes
+linked crypto.ecdsa
+linked crypto.rsa
+linked crypto.x509
+linked fs.dir.walk
+linked fs.file.rw
+linked iface.crypto.aead
+linked iface.crypto.block
+linked net.dns

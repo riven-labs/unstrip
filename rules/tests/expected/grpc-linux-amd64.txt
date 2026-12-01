@@ -1,0 +1,14 @@
+direct fs.file.rw
+direct iface.net.conn
+direct net.grpc
+direct net.http.server
+direct net.tcp
+direct proc.syscall
+direct serde.json
+direct serde.protobuf
+linked crypto.ecdsa
+linked crypto.rsa
+linked crypto.x509
+linked fs.dir.walk
+linked net.dns
+linked net.udp

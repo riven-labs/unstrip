@@ -1,0 +1,8 @@
+direct collection.telegram.session
+direct collection.wallet
+direct credentials.browser.chromium
+direct credentials.browser.cookies
+direct credentials.discord.token
+direct discovery.machine-id
+direct persistence.registry.run
+direct persistence.scheduled-task

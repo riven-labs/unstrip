@@ -1,0 +1,8 @@
+direct iface.net.conn
+direct iface.net.packetconn
+direct offensive.rawsock
+direct proc.syscall
+linked fs.file.rw
+linked net.dns
+linked net.tcp
+linked net.udp

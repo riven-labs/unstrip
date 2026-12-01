@@ -1,0 +1,2 @@
+direct evasion.syscall.direct
+direct fs.file.rw

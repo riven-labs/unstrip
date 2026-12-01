@@ -58,6 +58,8 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 # Real fixtures live in testdata/. No mocking framework.
+# The recorded facts in rules/tests/facts/ are gzipped.
+flate2 = "1"
 
 [profile.release]
 lto = "thin"

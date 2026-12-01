@@ -1,0 +1,7 @@
+direct fs.file.rw
+direct offensive.shell.exec
+direct proc.signal
+direct proc.spawn
+direct proc.syscall
+direct serde.yaml
+direct ui.terminal

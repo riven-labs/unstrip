@@ -1,0 +1,1 @@
+direct collection.screen.capture
