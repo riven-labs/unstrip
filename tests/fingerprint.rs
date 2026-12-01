@@ -108,13 +108,16 @@ fn the_go_release_shows_where_it_names_wrappers_differently() {
 
 #[test]
 fn architectures_without_a_literal_scanner_keep_the_main_hash() {
-    let (Some(mips), Some(amd64)) = (
+    let (Some(s390x), Some(mips), Some(amd64)) = (
+        portable("featureset.linux-s390x.stripped"),
         portable("featureset.linux-mips.stripped"),
         portable("featureset.go126.stripped"),
     ) else {
         return;
     };
-    assert_eq!(mips.literals_sha256, None, "mips code is not scanned");
+    assert_eq!(s390x.literals_sha256, None, "s390x code is not scanned");
+    assert!(mips.literals_sha256.is_some(), "mips code is scanned");
     assert!(amd64.literals_sha256.is_some());
+    assert_eq!(s390x.sha256, amd64.sha256);
     assert_eq!(mips.sha256, amd64.sha256);
 }

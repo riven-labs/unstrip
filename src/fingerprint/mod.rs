@@ -261,9 +261,9 @@ pub struct Portable {
     pub itabs: usize,
     /// A hash of the program's own string literals: every literal a function
     /// of its own uses, by its text. Not part of `sha256`: the literal scanner
-    /// reads amd64, arm64 and 386 code only, and finds a few percent more or
-    /// fewer literals on one of those than on another. None where the code
-    /// was not scanned.
+    /// does not read every architecture's code (s390x, loong64), and finds a
+    /// few percent more or fewer literals on one than on another. None where
+    /// the code was not scanned.
     pub literals_sha256: Option<String>,
     pub literals: usize,
 }

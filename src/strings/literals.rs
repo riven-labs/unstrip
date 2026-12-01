@@ -9,14 +9,16 @@
 //! - In code, a pointer and a length set in the same basic block in two
 //!   consecutive integer registers of the Go register ABI and then passed
 //!   to a call or returned: `LEA AX, lit; MOV EBX, len; CALL f` on amd64,
-//!   `ADRP/ADD X0, lit; MOV X1, #len; BL f` on arm64. A comparison with a
-//!   literal calls `runtime.memequal(a, b, size)` with the literal as `a`
-//!   or `b`; there `size` is its length.
+//!   `ADRP/ADD X0, lit; MOV X1, #len; BL f` on arm64, the same with
+//!   `ADDIS/ADDI` into R3 and R4 on ppc64 or `AUIPC/ADDI` into X10 and X11
+//!   on riscv64. A comparison with a literal calls `runtime.memequal(a, b,
+//!   size)` with the literal as `a` or `b`; there `size` is its length.
 //! - In code, a pointer and a length stored to two adjacent words off the
 //!   same base: `MOV [base+d], ptr; MOV [base+d+8], len`, or one `STP` on
 //!   arm64. This is how a string reaches a struct field, a slice element, a
 //!   map slot, or a stack argument before the register ABI, and on 386,
-//!   which has no register ABI, a stack argument always.
+//!   32-bit arm and mips, which have no register ABI, a stack argument
+//!   always.
 //! - In data, a header in an initialized global or a read-only composite
 //!   literal: a pointer word into the string table and the length word
 //!   after it. Code that loads the header's address uses the literal too.
@@ -45,7 +47,7 @@ use crate::gobin::{Arch, GoBinary, Section, SectionKind};
 use crate::pclntab::Pclntab;
 use crate::Result;
 
-use crate::disasm::{arm64, function_code, x86, Val};
+use crate::disasm::{arm64, function_code, risc, x86, Val};
 
 /// One string literal, its bytes, and everything in the binary proven to
 /// use it.
@@ -129,11 +131,12 @@ pub struct Literals {
     /// Sorted by address, then length.
     pub literals: Vec<Literal>,
     /// False when the architecture has no instruction scanner (anything but
-    /// amd64, arm64 and 386). Then nothing is reported, because a static
+    /// amd64, arm64, 386, arm, mips, mips64, ppc64 and riscv64). Then nothing is reported, because a static
     /// header is accepted only inside the span code-proven literals occupy.
     pub code_scanned: bool,
     /// Whether call and return sites were read with the register ABI (Go
-    /// 1.17 and later on amd64, 1.18 and later on arm64).
+    /// 1.17 and later on amd64, 1.18 and later on arm64 and ppc64, 1.19 and
+    /// later on riscv64).
     pub register_abi: bool,
     pub dropped: Dropped,
 }
@@ -219,7 +222,23 @@ pub fn literals(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Literals> {
             }
             true
         }
-        _ => false,
+        arch => match risc::Isa::of(arch) {
+            Some(isa) => {
+                for (idx, f) in functions.iter().enumerate() {
+                    if assembly.contains(&f.address) {
+                        continue;
+                    }
+                    let Some(code) = function_code(bin, f.address, f.size) else {
+                        continue;
+                    };
+                    let insns = risc::decode_function(isa, code, f.address);
+                    let end = f.address + code.len() as u64;
+                    scan_risc(bin, isa, &insns, (f.address, end), idx, &ctx, &mut scan);
+                }
+                true
+            }
+            None => false,
+        },
     };
 
     let mds = crate::moduledata::ModuleData::locate_all(bin).unwrap_or_default();
@@ -536,12 +555,15 @@ struct Scan {
 }
 
 /// Whether calls pass arguments in registers: amd64 from Go 1.17, arm64
-/// from Go 1.18. The table layout says 1.18 or later even when garble has
+/// from Go 1.18, ppc64 and riscv64 as [`risc::register_abi`] says. The table layout says 1.18 or later even when garble has
 /// rewritten the magic. The Go 1.16 layout covers 1.16 and 1.17, so there the
 /// recorded version decides, and with none recorded the answer is no. A
 /// wrong "no" only loses the register pairs; a wrong "yes" would read stale
 /// registers as arguments.
 fn register_abi(bin: &GoBinary, pcln: &Pclntab<'_>) -> bool {
+    if let Some(isa) = risc::Isa::of(bin.arch) {
+        return risc::register_abi(bin, pcln, isa);
+    }
     if pcln.is_go118_or_later() {
         return matches!(bin.arch, Arch::X86_64 | Arch::Aarch64);
     }
@@ -1422,6 +1444,165 @@ fn arm64_registers(walk: &mut Walk<'_>, pc: u64, kind: arm64::Kind) {
     }
 }
 
+/// Scans one function of a fixed-width architecture other than arm64 (see
+/// [`risc`]), decoded into `insns`, whose code spans `[start, end)`. The
+/// same forward data flow as [`scan_arm64`]; on arm and mips, and on ppc64
+/// and riscv64 before the register ABI, a string argument or result pairs
+/// through the two stack words it is stored to.
+fn scan_risc(
+    bin: &GoBinary,
+    isa: risc::Isa,
+    insns: &[(u64, risc::Insn)],
+    (start, end): (u64, u64),
+    func_idx: usize,
+    ctx: &CodeCtx,
+    scan: &mut Scan,
+) {
+    use risc::{Kind, Mem, Src};
+
+    let mut loop_heads = HashSet::new();
+    for &(pc, insn) in insns {
+        if let Kind::Jump {
+            target: Some(t), ..
+        } = insn.kind
+        {
+            if start <= t && t <= pc {
+                loop_heads.insert(t);
+            }
+        }
+    }
+    let abi = if ctx.register_abi { isa.abi() } else { &[] };
+    let word = i64::from(isa.word());
+    let sp = isa.sp();
+    let mut walk = Walk::new(func_idx, word, scan);
+    let mut falls_through = true;
+    for &(pc, insn) in insns {
+        walk.enter(pc, falls_through, loop_heads.contains(&pc));
+        falls_through = true;
+        match insn.kind {
+            Kind::Store {
+                base,
+                offset,
+                src,
+                width,
+                writeback,
+            } => {
+                let val = match src {
+                    Src::Reg(r) => risc::settle(walk.reg(r)),
+                    Src::Zero => Val::Imm(0),
+                    Src::Unknown => Val::Unknown,
+                };
+                if let Val::Upper { value, pc: at, .. } = walk.reg(base) {
+                    let target = value.wrapping_add(offset as u64);
+                    walk.scan.refs.push((target, at, func_idx));
+                }
+                let base_key = walk.base(base, None);
+                if i64::from(width) == word {
+                    walk.store(base_key, offset, val, word);
+                } else {
+                    walk.clobber(base_key, offset, i64::from(width));
+                }
+                if writeback {
+                    walk.write_reg(base, Val::Unknown);
+                }
+            }
+            Kind::StoreAt { addr, width } => {
+                walk.scan.refs.push((addr, pc, func_idx));
+                walk.clobber(Base::Abs, addr as i64, i64::from(width));
+            }
+            Kind::LoadFpAt { addr } => walk.scan.refs.push((addr, pc, func_idx)),
+            Kind::Load {
+                base,
+                offset,
+                writeback,
+                ..
+            }
+            | Kind::LoadFp {
+                base,
+                offset,
+                writeback,
+            } => {
+                if let Val::Upper { value, pc: at, .. }
+                | Val::Addr {
+                    target: value,
+                    pc: at,
+                } = walk.reg(base)
+                {
+                    let target = value.wrapping_add(offset as u64);
+                    walk.scan.refs.push((target, at, func_idx));
+                }
+                if writeback {
+                    walk.write_reg(base, Val::Unknown);
+                }
+                if let Kind::Load { dst, .. } = insn.kind {
+                    walk.write_reg(dst, Val::Unknown);
+                }
+            }
+            Kind::Call { target } => {
+                if target.is_some_and(|t| ctx.write_barriers.contains(&t)) {
+                    walk.write_reg(isa.write_barrier_scratch(), Val::Unknown);
+                    continue;
+                }
+                if !abi.is_empty() {
+                    walk.register_pairs(abi);
+                    if target.is_some() && target == ctx.memequal {
+                        walk.memequal_pair(abi);
+                    }
+                }
+                walk.call(sp);
+            }
+            Kind::Jump {
+                target,
+                conditional,
+            } => {
+                if let Some(t) = target.filter(|&t| pc < t && t < end) {
+                    walk.jump_to(t);
+                }
+                falls_through = conditional;
+            }
+            Kind::Ret => {
+                if !abi.is_empty() {
+                    walk.register_pairs(abi);
+                }
+                falls_through = false;
+            }
+            Kind::Other { writes, mem } => {
+                for r in 0..32u8 {
+                    if writes & (1 << r) != 0 {
+                        walk.write_reg(r, Val::Unknown);
+                    }
+                }
+                match mem {
+                    Mem::None => (),
+                    Mem::Base(base) => {
+                        let base_key = walk.base(base, None);
+                        walk.clobber(base_key, i64::MIN / 2, i64::MAX);
+                    }
+                    Mem::Unknown => walk.forget_words(),
+                }
+            }
+            Kind::Mov { dst, src } => walk.copy_reg(dst, src),
+            // A load from data the instruction names outright.
+            Kind::LoadAt { dst, addr, .. } if addr < start || end <= addr => {
+                walk.scan.refs.push((addr, pc, func_idx));
+                walk.write_reg(dst, Val::Unknown);
+            }
+            kind => {
+                let pool = |addr, width| risc::pool_value(bin, (start, end), addr, width, pc);
+                let state = &walk;
+                let Some((dst, val)) = risc::value(isa, pc, kind, |r| state.reg(r), pool) else {
+                    continue;
+                };
+                if let Val::Addr { target, pc: at } = val {
+                    walk.scan.refs.push((target, at, func_idx));
+                }
+                walk.write_reg(dst, val);
+            }
+        }
+    }
+    walk.finish();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1542,6 +1723,104 @@ mod tests {
         ctx.register_abi = false;
         scan_arm64(&code, 0x10000, 0, &ctx, &mut scan);
         assert_eq!(pairs(&scan), vec![(0x10123, 14, 0x10000, Site::Store)]);
+    }
+
+    /// A binary whose only section is `code` as text at `addr`, for the
+    /// scans that read a literal pool.
+    fn text_bin(arch: crate::gobin::Arch, code: &[u8], addr: u64) -> GoBinary {
+        use crate::gobin::{Container, Section};
+        GoBinary {
+            bytes: code.to_vec(),
+            container: Container::Elf,
+            arch,
+            little_endian: true,
+            ptr_size: 4,
+            sections: vec![Section {
+                name: ".text".to_string(),
+                kind: SectionKind::Text,
+                file_offset: 0,
+                file_size: code.len(),
+                addr,
+                vmsize: 0x10_0000,
+            }],
+            pclntab_offset: 0,
+            pclntab_size: 0,
+            pclntab_addr: 0,
+            text_addr: addr,
+            source: crate::gobin::Source::File,
+        }
+    }
+
+    fn risc_pairs(bin: &GoBinary, isa: risc::Isa, ctx: &CodeCtx) -> Vec<(u64, u64, u64, Site)> {
+        let start = bin.sections[0].addr;
+        let insns = risc::decode_function(isa, &bin.bytes, start);
+        let end = start + bin.bytes.len() as u64;
+        let mut scan = Scan::default();
+        scan_risc(bin, isa, &insns, (start, end), 0, ctx, &mut scan);
+        pairs(&scan)
+    }
+
+    #[test]
+    fn mips_stack_argument_words_pair() {
+        let isa = risc::Isa::Mips {
+            wide: false,
+            big_endian: false,
+        };
+        let code = arm64_code(&[
+            0x3c01_0007, // LUI R1, 0x7
+            0x2421_0010, // ADDIU R1, R1, 0x10
+            0xafa1_0004, // MOVW R1, 4(R29)
+            0x2402_0005, // MOVW $5, R2
+            0xafa2_0008, // MOVW R2, 8(R29)
+            0x0c00_0400, // JAL
+            0x0000_0000, // NOP in the delay slot
+        ]);
+        let bin = text_bin(crate::gobin::Arch::Mipsle, &code, 0x1000);
+        let mut ctx = ctx(&[]);
+        ctx.register_abi = false;
+        assert_eq!(
+            risc_pairs(&bin, isa, &ctx),
+            vec![(0x7_0010, 5, 0x1000, Site::Store)]
+        );
+    }
+
+    #[test]
+    fn arm_pool_address_pairs_through_the_stack() {
+        let code = arm64_code(&[
+            0xe59f_000c, // MOVW 0xc(R15), R0: the pool word at 0x1014
+            0xe58d_0004, // MOVW R0, 4(R13)
+            0xe3a0_0007, // MOVW $7, R0
+            0xe58d_0008, // MOVW R0, 8(R13)
+            0xebff_fffe, // BL
+            0x0000_1008, // pool: the address 0x1008, inside the image
+        ]);
+        let bin = text_bin(crate::gobin::Arch::Arm, &code, 0x1000);
+        let mut ctx = ctx(&[]);
+        ctx.register_abi = false;
+        assert_eq!(
+            risc_pairs(&bin, risc::Isa::Arm, &ctx),
+            vec![(0x1008, 7, 0x1000, Site::Store)]
+        );
+    }
+
+    #[test]
+    fn riscv64_call_pairs_argument_registers_and_lui_is_a_constant() {
+        let code = arm64_code(&[
+            0x0000_1517, // AUIPC X10, 0x1
+            0x0105_0513, // ADDI X10, X10, 16
+            0x0090_0593, // ADDI X11, X0, 9
+            0x0000_00ef, // JAL X1
+            0x0000_1537, // LUI X10, 0x1
+            0x0105_0513, // ADDI X10, X10, 16
+            0x0090_0593, // ADDI X11, X0, 9
+            0x0000_00ef, // JAL X1
+        ]);
+        let bin = text_bin(crate::gobin::Arch::Riscv64, &code, 0x1000);
+        assert_eq!(
+            risc_pairs(&bin, risc::Isa::Riscv64, &ctx(&[])),
+            vec![(0x2010, 9, 0x1000, Site::Registers)],
+            "LUI and ADDI build the number 0x1010, not an address"
+        );
     }
 
     #[test]
