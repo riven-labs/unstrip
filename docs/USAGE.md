@@ -324,13 +324,9 @@ $ unstrip beacon.linux-amd64.stripped --caps
       []*http.Request
       func(*http.Request)
 ...
-[offensive-hint]
-  raw socket / ICMP [offensive.rawsock]
-      syscall.Socket
-...
 ```
 
-Rules match on names, so they report what the binary links, not what it runs: `syscall.Socket` fires in any program that uses `net`, as above. On a garbled build the hashed names hide most framework rules (the Sliver rule does not fire on a garbled Sliver implant).
+Rules match on names, so they report what the binary links, not what it runs: RSA and ECDSA fire on any program that uses `crypto/tls`, as above. On a garbled build the hashed names hide most framework rules (the Sliver rule does not fire on a garbled Sliver implant).
 
 ### `--reflect-names`
 

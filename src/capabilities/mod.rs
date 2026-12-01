@@ -233,7 +233,8 @@ const RULES: &[Rule] = &[
         name: "file read/write",
         category: "filesystem",
         type_substrings: &[],
-        itab_substrings: &["*os.File"],
+        // Not the `*os.File` itab: `os.Stdout` puts it in every program.
+        itab_substrings: &[],
         function_substrings: &[
             "os.Open",
             "os.Create",
@@ -268,10 +269,16 @@ const RULES: &[Rule] = &[
         category: "process",
         type_substrings: &[],
         itab_substrings: &[],
+        // Not `syscall.Syscall` or `syscall.SyscallN`: the runtime and `os`
+        // link them in every program. A procedure the program loads itself
+        // is called through `Call`.
         function_substrings: &[
-            "syscall.Syscall",
-            "syscall.RawSyscall",
             "golang.org/x/sys/unix.Syscall",
+            "golang.org/x/sys/unix.RawSyscall",
+            "golang.org/x/sys/windows.(*LazyProc).Call",
+            "golang.org/x/sys/windows.(*Proc).Call",
+            "syscall.(*LazyProc).Call",
+            "syscall.(*Proc).Call",
         ],
     },
     Rule {
@@ -343,8 +350,8 @@ const RULES: &[Rule] = &[
     // Offensive / C2 / persistence hints
     Rule {
         id: "offensive.shell.exec",
-        name: "shell command execution",
-        category: "offensive-hint",
+        name: "command execution",
+        category: "process",
         type_substrings: &[],
         itab_substrings: &[],
         function_substrings: &["os/exec.Command", "exec.LookPath"],
@@ -353,17 +360,22 @@ const RULES: &[Rule] = &[
         id: "offensive.revshell",
         name: "reverse shell shape",
         category: "offensive-hint",
+        // Shell names are string literals, not function names: matching them
+        // against functions fired on packages such as `bash` completions and
+        // never on a shell. Without string conditions the rule does not fire.
         type_substrings: &[],
         itab_substrings: &[],
-        function_substrings: &["bash", "/bin/sh", "powershell"],
+        function_substrings: &[],
     },
     Rule {
         id: "offensive.rawsock",
         name: "raw socket / ICMP",
-        category: "offensive-hint",
+        category: "network",
+        // Not `net.ListenPacket` or `syscall.Socket`: every program that uses
+        // `net` links both.
         type_substrings: &["icmp.PacketConn", "ipv4.PacketConn", "ipv6.PacketConn"],
         itab_substrings: &[],
-        function_substrings: &["net.ListenPacket", "syscall.Socket"],
+        function_substrings: &[],
     },
     // Sliver C2 fingerprint
     Rule {

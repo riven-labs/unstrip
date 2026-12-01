@@ -1468,6 +1468,30 @@ fn capabilities_detects_cobra_dep() {
 }
 
 #[test]
+fn capabilities_hello_world_fires_nothing() {
+    // A program that prints a line links `*os.File` behind `os.Stdout` and
+    // the raw syscall entry points behind `os`; neither says what it does.
+    for name in [
+        "hello.linux-amd64.stripped",
+        "hello.windows-amd64.stripped.exe",
+        "hello.darwin-arm64.stripped",
+    ] {
+        let Some(path) = fixture(name) else {
+            continue;
+        };
+        let bin = GoBinary::open(&path).expect("open");
+        let pcln = Pclntab::parse(&bin).expect("parse");
+        let funcs = pcln.functions().expect("funcs");
+        let md = unstrip::ModuleData::locate(&bin).expect("md");
+        let types_v = unstrip::types::recover_all(&bin, &md).expect("types");
+        let itabs_v = unstrip::itabs::recover_all(&bin, &md).expect("itabs");
+        let report = unstrip::capabilities::compute(&funcs, &types_v, &itabs_v);
+        let ids: Vec<&str> = report.capabilities.iter().map(|c| c.rule_id).collect();
+        assert!(ids.is_empty(), "{name}: hello world fired {ids:?}");
+    }
+}
+
+#[test]
 fn dispatch_resolver_ghidra_embeds_itabs() {
     let Some(path) = fixture("depsdemo.linux-amd64.stripped") else {
         return;
