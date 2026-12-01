@@ -169,6 +169,37 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   shows, and every literal and function attribution `--strings` reported
   was one the compiler emitted (97 to 99% of the literals were found).
   `--xref` on 386 reports direct calls only.
+- The instruction scanners read 32-bit arm, mips, mipsle, mips64,
+  mips64le, ppc64, ppc64le and riscv64 code: the call graph (`--xrefs`),
+  direct calls for `--xref`, `--goroutines`, `--xref-readers` and
+  `--xref-writers`, itab reachability, `--strings` and the `--diff` code
+  passes. The four decoders share one instruction model
+  (`disasm/risc.rs`): an address is an upper part (`LUI`, `ADDIS` from
+  zero, `AUIPC`) and the `ADD`, load or store after it, with `DADDU` of
+  R28 on mips64, or on arm a literal-pool word after the function. A mips
+  branch delay slot is read before its branch, riscv64 compressed
+  instructions and `AUIPC` with `JALR` calls are read, and so are POWER10
+  prefixed instructions. A string argument pairs through two stack words
+  on arm and mips, and on ppc64 before Go 1.18 and riscv64 before Go 1.19,
+  and through the register ABI from those releases. On 83 builds of
+  `testdata/strlits.go` (Go 1.17 to 1.27) and `testdata/beacon` (Go 1.24
+  to 1.27) for those architectures, the call graph (10,007 to 46,093 calls
+  a build) and the 2,296 goroutine spawn sites were exactly the ones
+  `go tool objdump` shows (on mips, which objdump does not decode, every
+  `JAL` in the function), each of the 318 resolved spawn targets was right,
+  all 8,447 itabs were reachable, every reported literal was one the
+  compiler emitted with 88 to 97% of the uses found, and every address
+  the code's relocations name was a data reference (or the field past it
+  that the access reads).
+  `--diff` paired 91 to 92% of the functions of two garble v0.18.0 seeds
+  of `testdata/beacon` (Go 1.27.1; arm, mips, ppc64le, riscv64), and every
+  pair `garble reverse` resolves was right. Not covered: calls through an
+  itab, which `--xref` finds on amd64 and arm64 only.
+- `testdata/build-fixtures.sh` builds `featureset.go` and `strlits.go` for
+  linux arm (GOARM=7 and 5), mips, mipsle, mips64, mips64le, ppc64,
+  ppc64le and riscv64, and `strlits.go` with Go 1.17 for ppc64le and Go
+  1.18 for riscv64, before the register ABI; `tests/archscan.rs` and
+  `tests/strlits.rs` check the scanners on them.
 - `--xref-readers` and `--xref-writers` on arm64: an `ADRP` with the `ADD`,
   load or store after it, reported at that second instruction, and the
   `ADRP`, `ADD`, `MOVD (R27)` triple Go 1.18 and earlier use for a global
@@ -277,6 +308,14 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Changed
 
+- `gobin::Arch` names mips, mipsle, mips64, mips64le, ppc64, ppc64le,
+  riscv64, s390x and loong64 builds. `--info`, the JSON `arch` fields and
+  the Python `Binary.arch` give those names where they gave `other`, and
+  so does the `goarch` the triage falls back to without build info.
+- A code mode on an architecture without a scanner (s390x, loong64)
+  fails with "no instruction scanner for s390x; ... are read", not "only
+  little-endian binaries supported today", and `--itabs` says on stderr
+  why every entry's reachability is unknown.
 - COMPARISON.md is gone; docs/BENCHMARK.md has the measured numbers
   against GoReSym and how to reproduce them.
 - Breaking for stored hashes: `--fingerprint` hashes what the program's
@@ -443,6 +482,13 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Fixed
 
+- `--strings` reported a run of zero bytes as a literal where code
+  compares a large value with its zero value: `crypto/mldsa.Verify`
+  passes `runtime.memequal` a static zero array and its size (2,720 bytes
+  on amd64 and arm64 with Go 1.27). On a big-endian mips Go 1.27 build the
+  block also let a static header outside the string table through. A run
+  of 16 or more zero bytes is now dropped, counted as `zeros` in
+  `Dropped`.
 - A Go program with bytes written in front of it was reported as "not an
   ELF, PE or Mach-O file". It is now read in place (see Added). Where it
   cannot be, the reason (`embedded_go_image`) gives its offset, length and

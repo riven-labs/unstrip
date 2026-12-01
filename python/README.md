@@ -1,7 +1,7 @@
 # unstrip
 
 Python bindings for [unstrip](https://github.com/riven-labs/unstrip), which recovers function names, method signatures, types, interface dispatch tables and build metadata from stripped Go binaries.
-ELF, Mach-O and PE; amd64, arm64 and 386; Go 1.2 through 1.27 (types and itabs from Go 1.7).
+ELF, Mach-O and PE; amd64, arm64 and 386, and the code of 32-bit arm, mips, ppc64 and riscv64 builds; Go 1.2 through 1.27 (types and itabs from Go 1.7).
 The bindings call the same Rust code as the `unstrip` command, so they report what the CLI reports.
 
 ```
@@ -77,7 +77,7 @@ for itab in binary.itabs():
 main.dnsTransport ['Name', 'Send']
 ```
 
-`strings()` returns the string literals the code is proven to use, each with the instructions that use it (amd64, arm64 and 386):
+`strings()` returns the string literals the code is proven to use, each with the instructions that use it (amd64, arm64, 386, 32-bit arm, mips, ppc64 and riscv64):
 
 ```python
 for literal in binary.strings():

@@ -7,7 +7,7 @@
 [![Go versions](https://img.shields.io/badge/go-1.2--1.27-00ADD8.svg)](https://go.dev)
 [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows-lightgrey.svg)](#install)
 
-unstrip recovers function names, source lines, signatures, types and interface tables from stripped Go binaries. Stripping removes the symbol table and DWARF, but a Go binary keeps the pclntab, moduledata, type descriptors and itabs, because its runtime needs them for stack traces, interfaces and reflection. unstrip reads those: every function with its file and line, inlined frames included; methods with their Go signatures where the binary keeps them, standard library functions with the signatures their Go release declares; every type with its full layout; the interface dispatch table; and the build info. It reads ELF, Mach-O and PE, amd64, arm64 and 386, Go 1.2 to 1.27, and is a command-line tool, a Rust library and a Python package.
+unstrip recovers function names, source lines, signatures, types and interface tables from stripped Go binaries. Stripping removes the symbol table and DWARF, but a Go binary keeps the pclntab, moduledata, type descriptors and itabs, because its runtime needs them for stack traces, interfaces and reflection. unstrip reads those: every function with its file and line, inlined frames included; methods with their Go signatures where the binary keeps them, standard library functions with the signatures their Go release declares; every type with its full layout; the interface dispatch table; and the build info. It reads ELF, Mach-O and PE, amd64, arm64 and 386, and reads the code of 32-bit arm, mips, ppc64 and riscv64 builds too, Go 1.2 to 1.27, and is a command-line tool, a Rust library and a Python package.
 
 ## Install
 
@@ -85,20 +85,20 @@ $ unstrip featureset --format ghidra > apply.py
 | Method signatures | default listing | 1.7 to 1.27 | any |
 | Standard library signatures, with parameter names | default listing | 1.15 to 1.26 (table releases) | any |
 | Types: layouts, fields, tags, method tables | `--types` | 1.7 to 1.27 | any |
-| Interface tables (itabs) | `--itabs` | 1.7 to 1.27 | reachability on amd64, arm64, 386 |
+| Interface tables (itabs) | `--itabs` | 1.7 to 1.27 | reachability on amd64, arm64, 386, arm, mips, ppc64, riscv64 |
 | Build info: modules, dependencies, settings | `--buildinfo` | 1.13 to 1.27 | any |
 | Triage summary and garble verdict | `--info`, `--detect-garble` | 1.2 to 1.27 | any |
-| String literals with the code that uses them | `--strings` | 1.7 to 1.27; 1.2 to 1.6 few | amd64, arm64, 386 |
-| Call graph and call sites | `--xrefs`, `--xref` | all read | amd64, arm64, 386 |
-| Goroutine and defer targets | `--goroutines` | all read | amd64, arm64, 386 |
-| References to a data address | `--xref-readers`, `--xref-writers` | all read | amd64, arm64, 386 |
-| Function pairing between two builds | `--diff` | all read | code passes on amd64, arm64, 386 |
+| String literals with the code that uses them | `--strings` | 1.7 to 1.27; 1.2 to 1.6 few | amd64, arm64, 386, arm, mips, ppc64, riscv64 |
+| Call graph and call sites | `--xrefs`, `--xref` | all read | amd64, arm64, 386, arm, mips, ppc64, riscv64 |
+| Goroutine and defer targets | `--goroutines` | all read | amd64, arm64, 386, arm, mips, ppc64, riscv64 |
+| References to a data address | `--xref-readers`, `--xref-writers` | all read | amd64, arm64, 386, arm, mips, ppc64, riscv64 |
+| Function pairing between two builds | `--diff` | all read | code passes on amd64, arm64, 386, arm, mips, ppc64, riscv64 |
 | The program's own code apart from its dependencies | `--own` | by module 1.13 to 1.27; package `main` on all | any |
 | Struct types as a C header | `--format c` | 1.7 to 1.27 | any |
 | A hash of the program's own source, equal across architectures | `--fingerprint` | 1.2 to 1.27 | any |
 | Go programs inside a file, memory dumps, minidumps | `--images`, `--image`, `--base`, `--carve` | 1.2 to 1.27 in a file; 1.7 to 1.27 in memory, whose base and map come from the moduledata | any |
 
-"Any" means the table is read whatever the architecture; the integration tests cover amd64, arm64 and 386, and the function tables also read on 32-bit arm and s390x builds. [docs/USAGE.md](./docs/USAGE.md) says for each mode what it was checked against: `reflect` for types, the runtime and DWARF for inlined frames, DWARF for the standard library signatures, the compiler's own output for string literals, and `go tool objdump` for the code scanners.
+"Any" means the table is read whatever the architecture; the integration tests cover amd64, arm64, 386, 32-bit arm, mips, ppc64, riscv64 and s390x. mips stands for mips, mipsle, mips64 and mips64le, and ppc64 for both byte orders. [docs/USAGE.md](./docs/USAGE.md) says for each mode what it was checked against: `reflect` for types, the runtime and DWARF for inlined frames, DWARF for the standard library signatures, the compiler's own output for string literals, and `go tool objdump` and the compiler's relocations for the code scanners.
 
 ## Disassembler scripts
 
@@ -156,7 +156,7 @@ let location = pcln.pc_location(functions[0].address);
 | Signatures attached to functions | yes | no | no | no |
 | Ghidra, IDA and Binary Ninja scripts | Ghidra run in CI; IDA and Binary Ninja not run in the tool | yes | no | no |
 | Inlined frames on a PC lookup | yes | not checked | no | no |
-| String literals with the code using them | amd64, arm64, 386 | no (`-strings` lists values) | not checked | not checked |
+| String literals with the code using them | amd64, arm64, 386, arm, mips, ppc64, riscv64 | no (`-strings` lists values) | not checked | not checked |
 | GoReSym's JSON | `--format goresym` | yes | no | no |
 
 Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26. Against its release v3.4.1, on 56 builds of one program from Go 1.2 to 1.27: GoReSym read none of the Go 1.27 builds, garbled or not, and no Go 1.2 to 1.4 Windows build; it read 0 types from the garble builds it did read; and it took a median 952 ms and 190 MB per real Go sample to unstrip's 54 ms and 19 MB. [docs/BENCHMARK.md](./docs/BENCHMARK.md) has the numbers, how to reproduce them, and how to move a GoReSym pipeline to `--format goresym`.
@@ -168,7 +168,7 @@ Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, b
 - Go 1.0 and 1.1, which predate the Go 1.2 pclntab, are not read.
 - Free functions outside the standard library have no signature: the binary records none. Standard library signatures need a Go 1.15 or later binary whose build info names the release, and are missing for generic functions; a binary of a later minor release than the table's last (go1.26.0) gets them only for the Go 1 compatible API: exported functions and methods outside internal packages.
 - The inline tree, defer records, stack objects and pointer maps of Go 1.2 to 1.15 binaries use older layouts that are not read yet.
-- The code scanners decode amd64, arm64 and 386, not 32-bit arm or other architectures.
+- The code scanners decode amd64, arm64, 386, 32-bit arm, mips, ppc64 and riscv64, not s390x, loong64 or wasm; there the code modes exit with the reason, and `--strings` reports `code_scanned: false`. Calls through an itab (`--xref`) are found on amd64 and arm64 only.
 - `--symbols-as` writes little-endian ELF64 and PE, not ELF32, big-endian ELF or Mach-O.
 - A Go program carried inside another file with its own header (bytes in front of it, a dropper's payload in the clear, a resource or overlay) is read in place, and `--carve` writes it out. One packed or encrypted inside the file is not: unstrip unpacks nothing.
 - A module dumped from memory reads in its mapped layout, with its headers or without, at the base its moduledata gives, and so does a Go module in a Windows minidump; see [Input](./docs/USAGE.md#input).

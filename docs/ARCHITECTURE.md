@@ -13,7 +13,11 @@
 
 Before the first pass comes the choice of bytes (`gobin::load`). A file is read as the container it is; when it has no Go metadata of its own, the bytes are searched for an ELF, PE or Mach-O header that starts a Go program, which is then read in place. A memory image is read with each section at its offset from the image's first byte: the moduledata word that points at the pclntab, less the pclntab's offset, gives the base, and without headers the moduledata's text, data and bss bounds give the section map. A minidump's module is assembled from the dump's memory ranges into that layout first.
 
-The instruction scanners (call graph, `--xref`, `--goroutines`, data references, string literals, itab reachability, the `--diff` code passes) decode amd64, arm64 and 386 code. Each function is decoded from its entry, not swept byte by byte.
+The instruction scanners (call graph, `--xref`, `--goroutines`, data references, string literals, itab reachability, the `--diff` code passes) decode amd64, arm64, 386, 32-bit arm, mips, mipsle, mips64, mips64le, ppc64, ppc64le and riscv64 code. Each function is decoded from its entry, not swept byte by byte.
+x86 has its own decoder (`disasm/x86.rs`, both modes), and so does arm64 (`disasm/arm64.rs`).
+The other fixed-width architectures share one instruction model (`disasm/risc.rs`) that each decoder (`arm.rs`, `mips.rs`, `ppc64.rs`, `riscv64.rs`) fills in, so a scanner reads all of them with one pass.
+None of them builds an address in one instruction: Go's assemblers emit an upper part (`LUI`, `ADDIS` from zero, `AUIPC`) and an `ADD` or an access that adds the low bits, or on arm load it from a literal pool after the function, and the model follows a value from the upper part to the instruction that completes it.
+Decoding a function drops arm's literal-pool words, runs the instruction in a mips branch delay slot before the branch, and joins a riscv64 `AUIPC` and `JALR` into one call.
 
 ## Untrusted input
 
