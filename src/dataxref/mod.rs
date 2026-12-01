@@ -9,14 +9,17 @@
 //! operands and immediates are read; [`code_references`] also follows 386
 //! position-independent code, which takes its own address from a
 //! `__x86.get_pc_thunk` call. arm64 builds an address from an `ADRP` page and
-//! the `ADD`, load or store right after it, which adds the low 12 bits.
+//! the `ADD`, load or store right after it, which adds the low 12 bits. 32-bit
+//! arm, mips, ppc64 and riscv64 build it from an upper part and the `ADD`,
+//! load or store after it, or on arm load it from a literal pool (see
+//! [`refs_risc`]).
 
 use std::collections::HashSet;
 use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::disasm::{self, x86};
+use crate::disasm::{self, risc, x86, Val};
 use crate::error::Error;
 use crate::gobin::{Arch, Container, GoBinary, Section, SectionKind};
 use crate::itabs::Itab;
@@ -81,19 +84,34 @@ pub enum Direction {
 /// consulted to attribute each hit to its containing function; if a
 /// hit lies outside any known function, `function_name` is `None`.
 ///
-/// amd64, arm64 and 386; other architectures return an error. On arm64
-/// a hit is the instruction that completes the `ADRP` page (the `ADD`,
-/// load or store), and on 386 only code in the function table is read.
+/// amd64, arm64, 386, 32-bit arm, mips, ppc64 and riscv64; other
+/// architectures return an error. On arm64 a hit is the instruction that
+/// completes the `ADRP` page (the `ADD`, load or store), and on 386 and the
+/// architectures [`refs_risc`] reads only code in the function table is
+/// read.
 pub fn find_refs(
     bin: &GoBinary,
     pcln: &Pclntab<'_>,
     target: u64,
     direction: Direction,
 ) -> Result<Vec<DataXref>> {
-    if !bin.little_endian {
-        return Err(Error::Xrefs(
-            "only little-endian binaries supported today".into(),
-        ));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Xrefs(reason));
+    }
+    if let Some(isa) = risc::Isa::of(bin.arch) {
+        let mut hits = Vec::new();
+        refs_risc(bin, pcln, isa, |func, pc, addr, kind| {
+            if addr == target && wants(direction, kind) {
+                hits.push(DataXref {
+                    instruction_pc: pc,
+                    function_name: Some(func.name.clone()),
+                    function_addr: Some(func.address),
+                    target_addr: target,
+                    kind,
+                });
+            }
+        })?;
+        return Ok(hits);
     }
     let mut hits = Vec::new();
     match bin.arch {
@@ -122,12 +140,7 @@ pub fn find_refs(
                 }
             });
         }
-        _ => {
-            return Err(Error::Xrefs(format!(
-                "data xref scan supports amd64, arm64 and 386 today; got {:?}",
-                bin.arch
-            )))
-        }
+        _ => unreachable!("disasm::unscanned admits no other architecture"),
     }
     Ok(hits)
 }
@@ -256,8 +269,8 @@ fn read_i32(b: &[u8]) -> i32 {
 /// them, so every itab is in the set. Itab reachability is
 /// [`referenced_itabs`].
 ///
-/// amd64, arm64 and 386. On any other architecture this is an error, not
-/// an empty set: a set without the code references would call every
+/// On an architecture [`code_references`] does not read this is an error,
+/// not an empty set: a set without the code references would call every
 /// address the code loads unreferenced. A binary whose function table
 /// does not read is an error too.
 pub fn referenced_addresses(bin: &GoBinary) -> Result<HashSet<u64>> {
@@ -271,14 +284,20 @@ pub fn referenced_addresses(bin: &GoBinary) -> Result<HashSet<u64>> {
 /// `ADD`, load or store after it build, and the absolute operands and
 /// address immediates of 386 code, with the addresses 386
 /// position-independent code builds from what a `__x86.get_pc_thunk` call
-/// returns. An amd64 or 386 function is decoded from its entry. No data
+/// returns, and on 32-bit arm, mips, ppc64 and riscv64 what [`refs_risc`]
+/// reports. An amd64 or 386 function is decoded from its entry. No data
 /// section is read.
 pub fn code_references(bin: &GoBinary) -> Result<HashSet<u64>> {
-    if !bin.little_endian || !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
-        return Err(Error::Xrefs(format!(
-            "no reference scanner for {}; only little-endian amd64, arm64 and 386 today",
-            bin.arch.as_str()
-        )));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Xrefs(reason));
+    }
+    if let Some(isa) = risc::Isa::of(bin.arch) {
+        let pcln = Pclntab::parse(bin)?;
+        let mut out = HashSet::new();
+        refs_risc(bin, &pcln, isa, |_, _, addr, _| {
+            out.insert(addr);
+        })?;
+        return Ok(out);
     }
     let mut out = HashSet::new();
     match bin.arch {
@@ -385,8 +404,8 @@ fn pc_thunks_386(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<std::collections:
 }
 
 /// The addresses of the itabs in `itabs` the program refers to: an
-/// instruction that names an address inside one (amd64, arm64 and 386
-/// code, as [`code_references`] reads it), or a pointer to one in a data
+/// instruction that names an address inside one (code, as
+/// [`code_references`] reads it), or a pointer to one in a data
 /// section, such as a package variable of interface type the linker
 /// initialized (`var ErrX error = &T{}`). In a 64-bit position-independent ELF
 /// those pointers are relative relocations. The linker's list of every
@@ -447,10 +466,15 @@ fn data_references(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
             if skip.contains(&(s.addr + (i * ps) as u64)) {
                 continue;
             }
-            let v = match *word {
-                [a, b, c, d] => u32::from_le_bytes([a, b, c, d]) as u64,
-                _ => u64::from_le_bytes(word.try_into().unwrap()),
-            };
+            let mut v = 0u64;
+            for k in 0..ps {
+                let byte = if bin.little_endian {
+                    word[k]
+                } else {
+                    word[ps - 1 - k]
+                };
+                v |= (byte as u64) << (8 * k);
+            }
             if looks_like_address(v, &bounds) {
                 out.insert(v);
             }
@@ -466,9 +490,13 @@ fn data_references(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
 fn relative_relocations(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>) {
     const R_X86_64_RELATIVE: u64 = 8;
     const R_AARCH64_RELATIVE: u64 = 1027;
+    const R_PPC64_RELATIVE: u64 = 22;
+    const R_RISCV_RELATIVE: u64 = 3;
     let relative = match bin.arch {
         Arch::X86_64 => R_X86_64_RELATIVE,
         Arch::Aarch64 => R_AARCH64_RELATIVE,
+        Arch::Ppc64 | Arch::Ppc64le => R_PPC64_RELATIVE,
+        Arch::Riscv64 => R_RISCV_RELATIVE,
         _ => return,
     };
     if bin.container != Container::Elf || bin.pointer_size() != 8 {
@@ -485,7 +513,14 @@ fn relative_relocations(bin: &GoBinary, skip: Range<u64>, out: &mut HashSet<u64>
             .saturating_add(s.file_size)
             .min(bin.bytes.len());
         for entry in bin.bytes[s.file_offset..end].chunks_exact(24) {
-            let word = |i: usize| u64::from_le_bytes(entry[i..i + 8].try_into().unwrap());
+            let word = |i: usize| {
+                let bytes: [u8; 8] = entry[i..i + 8].try_into().unwrap();
+                if bin.little_endian {
+                    u64::from_le_bytes(bytes)
+                } else {
+                    u64::from_be_bytes(bytes)
+                }
+            };
             let (offset, info, addend) = (word(0), word(8), word(16));
             if info & 0xffff_ffff == relative && !skip.contains(&offset) {
                 out.insert(addend);
@@ -639,6 +674,112 @@ pub(crate) fn refs_arm64(text: &[u8], text_start: u64, mut visit: impl FnMut(u64
     if let Some((addr, add_pc)) = scratch {
         visit(add_pc, addr, Kind::Lea);
     }
+}
+
+/// Every data reference in the functions of a fixed-width architecture
+/// other than arm64 (see [`risc`]), as `visit(function, pc, address,
+/// kind)`, in address order. Go's assemblers emit a fixed sequence for each
+/// `sym(SB)` operand, and this reads it:
+///
+/// - an upper part and the `ADD` right after it that completes the address
+///   (`LUI` and `ADDIU` on mips, with `DADDU` of REGSB between them on
+///   mips64; `ADDIS` and `ADDI` on ppc64; `AUIPC` and `ADDI` on riscv64),
+///   or a literal-pool load of the address on arm, is a [`Kind::Lea`] at
+///   the instruction that completes it;
+/// - an upper part and the load or store right after it that adds the low
+///   bits as its offset is a [`Kind::MovLoad`] or [`Kind::MovStore`];
+/// - an address completed into the assembler's scratch register (or into
+///   the register the next load overwrites), followed by a load or store
+///   through it, is one access, reported at the load or store, as on arm64.
+///
+/// An address counts only when it lands inside a section of the image.
+pub(crate) fn refs_risc(
+    bin: &GoBinary,
+    pcln: &Pclntab<'_>,
+    isa: risc::Isa,
+    mut visit: impl FnMut(&Function, u64, u64, Kind),
+) -> Result<()> {
+    use risc::Kind as Op;
+
+    let tmp = isa.tmp();
+    risc::each_function(bin, pcln, isa, |func, insns| {
+        let span = (
+            func.address,
+            func.address.saturating_add(func.size.unwrap_or(0)),
+        );
+        // An upper part the previous instruction left in a register.
+        let mut upper: Option<(u8, Val)> = None;
+        // An address the previous instruction completed, not reported yet:
+        // `(register, address, pc)`.
+        let mut pending: Option<(u8, u64, u64)> = None;
+        let mut report = |pc: u64, addr: u64, kind: Kind| {
+            if in_image(bin, addr) {
+                visit(func, pc, addr, kind);
+            }
+        };
+        for &(pc, insn) in insns {
+            let mut next_upper = None;
+            let mut next_pending = None;
+            let mut consumed = false;
+            let access = match insn.kind {
+                Op::Load {
+                    dst, base, offset, ..
+                } => Some((base, offset, Kind::MovLoad, Some(dst))),
+                Op::LoadFp { base, offset, .. } => Some((base, offset, Kind::MovLoad, None)),
+                Op::Store { base, offset, .. } => Some((base, offset, Kind::MovStore, None)),
+                _ => None,
+            };
+            match (insn.kind, access) {
+                (_, Some((base, offset, kind, dst))) => match (upper, pending) {
+                    (
+                        Some((
+                            reg,
+                            Val::Upper {
+                                value, pc_relative, ..
+                            },
+                        )),
+                        _,
+                    ) if reg == base && (pc_relative || isa.absolute_upper_is_address()) => {
+                        report(pc, value.wrapping_add(offset as u64), kind);
+                    }
+                    (_, Some((reg, addr, _)))
+                        if reg == base && (reg == tmp || dst == Some(reg)) =>
+                    {
+                        report(pc, addr.wrapping_add(offset as u64), kind);
+                        consumed = true;
+                    }
+                    _ => (),
+                },
+                (Op::LoadAt { addr, .. }, _) if addr < span.0 || span.1 <= addr => {
+                    report(pc, addr, Kind::MovLoad);
+                }
+                (Op::StoreAt { addr, .. }, _) => report(pc, addr, Kind::MovStore),
+                (Op::LoadFpAt { addr }, _) => report(pc, addr, Kind::MovLoad),
+                (kind, None) => {
+                    let read = |r: u8| match upper {
+                        Some((reg, val)) if reg == r => val,
+                        _ => Val::Unknown,
+                    };
+                    let pool = |addr, width| risc::pool_value(bin, span, addr, width, pc);
+                    match risc::value(isa, pc, kind, read, pool) {
+                        Some((dst, val @ Val::Upper { .. })) => next_upper = Some((dst, val)),
+                        Some((dst, Val::Addr { target, .. })) => {
+                            next_pending = Some((dst, target, pc))
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            if let (Some((_, addr, at)), false) = (pending, consumed) {
+                report(at, addr, Kind::Lea);
+            }
+            upper = next_upper;
+            pending = next_pending;
+        }
+        if let Some((_, addr, at)) = pending {
+            report(at, addr, Kind::Lea);
+        }
+    })
 }
 
 /// R27, the register Go's arm64 assembler builds addresses in.

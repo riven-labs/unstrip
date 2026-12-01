@@ -97,15 +97,15 @@ struct Args {
     #[arg(long, help_heading = "Analysis modes")]
     xrefs: bool,
 
-    /// Every call site targeting the given symbol (name or 0xADDR). amd64, arm64 and 386.
+    /// Every call site targeting the given symbol (name or 0xADDR). amd64, arm64, 386, arm, mips, ppc64 and riscv64.
     #[arg(long, value_name = "SYMBOL", help_heading = "Analysis modes")]
     xref: Option<String>,
 
-    /// Every .text instruction READING the given data address. amd64, arm64 and 386.
+    /// Every .text instruction READING the given data address. amd64, arm64, 386, arm, mips, ppc64 and riscv64.
     #[arg(long, value_name = "ADDR", help_heading = "Analysis modes")]
     xref_readers: Option<String>,
 
-    /// Every .text instruction WRITING the given data address. amd64, arm64 and 386.
+    /// Every .text instruction WRITING the given data address. amd64, arm64, 386, arm, mips, ppc64 and riscv64.
     #[arg(long, value_name = "ADDR", help_heading = "Analysis modes")]
     xref_writers: Option<String>,
 
@@ -1736,12 +1736,18 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         // it or a data word other than the linker's `itablinks` points at
         // it. The linker drops itabs nothing refers to, so on a well-formed
         // binary every itab is reachable: the marker confirms, it does not
-        // find dead code. Where no scanner reads the code (anything but
-        // amd64, arm64 and 386) every itab is marked unknown.
-        let reachable_set = if args.no_itab_reachability {
+        // find dead code. Where no scanner reads the code every itab is
+        // marked unknown, and stderr says why.
+        let reachable_set = if args.no_itab_reachability || args.format != OutFormat::Text {
             None
         } else {
-            Some(unstrip::dataxref::referenced_itabs(&bin, &md, &all).ok())
+            match unstrip::dataxref::referenced_itabs(&bin, &md, &all) {
+                Ok(set) => Some(Some(set)),
+                Err(e) => {
+                    eprintln!("unstrip: itab reachability unknown: {e}");
+                    Some(None)
+                }
+            }
         };
         match args.format {
             OutFormat::Json => {
