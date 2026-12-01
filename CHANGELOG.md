@@ -9,6 +9,40 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ### Added
 
+- Capability rules are data: one TOML file per rule under `rules/`, built
+  into unstrip, with a public format (`rules/FORMAT.md`), a README and a
+  guide to writing and testing a rule (`rules/CONTRIBUTING.md`). A rule has
+  a stable id, a revision, a category, ATT&CK and MBC ids, a garble claim,
+  and `[[match]]` blocks of `all`, `any` and `none` conditions on modules
+  (with a version range), packages, functions, named types, itabs, method
+  sets, proven string literals, build settings and the garble verdict, with
+  the globs and regexes of relift-extractors' match rules. Conditions only
+  relift evaluates (`decoded`, `winapi`, `calls`, `data`, `scope`) are part
+  of the format; unstrip skips a block that holds one, says so in one line
+  on stderr, and lists the rule under `unevaluated` in JSON. A malformed
+  rule is refused with its file and line, and unknown keys are errors.
+  `--rules DIR` (repeatable) reads more rules, replacing built-in ones by
+  id. `--facts` prints the facts the rules read as JSON.
+- 23 rules for what real Go malware carries, from the libraries it links
+  and the files it names: screen capture, WMI, COM automation, scheduled
+  tasks, Chromium credential and cookie stores, wallet files, the Discord
+  token store, Telegram sessions, the Run key, registry access, the machine
+  id, system information, the process list, the clipboard, an embedded
+  WebAssembly runtime, QUIC, TON, SOCKS5, pseudo-terminals, .NET CLR
+  hosting, direct system calls and TLS fingerprint mimicry. The Sliver rule
+  also matches the method set of Sliver's protobuf envelope, which garble
+  keeps.
+- Rule tests (`cargo test --test rules`): every rule fires on a fixture
+  built from open-source Go code with a pinned go.mod (`rules/tests/`), a
+  rule that claims to survive garble fires on a garbled build, no rule
+  fires on hello world for linux, windows and darwin, and no collection,
+  credential, c2, evasion or persistence rule fires on a set of benign
+  programs (an HTTP client and server, a cobra CLI, a YAML tool, gofmt, a
+  garbled server). The tests read facts recorded by `rules/tests/build.sh`.
+  Library: `capabilities::RuleSet` (`builtin`, `load_dir`, `insert`,
+  `evaluate`), `capabilities::Facts` (`from_binary`, `from_symbols`),
+  `capabilities::parse`, `Rule`, `Block`, `Condition`, `Glob`,
+  `VersionRange`, `RuleError`, `HitScope`, `Unevaluated`.
 - `--caps` is a shorter name for `--capabilities`, which still works.
 - Go programs that are not a clean file on disk are read. A program
   inside another file with its own ELF, PE or Mach-O header (bytes written
@@ -317,6 +351,20 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   fails with "no instruction scanner for s390x; ... are read", not "only
   little-endian binaries supported today", and `--itabs` says on stderr
   why every entry's reachability is unknown.
+- Breaking: `capabilities::compute` takes a `capabilities::Facts` instead of
+  the function, type and itab lists (`Facts::from_symbols` builds one from
+  them), and `Capability` carries owned strings plus `revision`, `source`,
+  `scope`, `attack`, `mbc` and the `match` block. `CapabilityReport` adds
+  `unevaluated`. The `itabsig` module is gone: its six `iface.*` method-set
+  fingerprints are rules now, with the same ids.
+- `--caps` marks a hit linked when all its evidence is standard library
+  code that only the standard library calls (`crypto/rsa` in a program that
+  speaks TLS), lists those hits on one line after the others, and gives
+  each hit's `scope` in JSON. On a garbled build stderr says how little the
+  rules can see.
+- `offensive.shell.exec` and `offensive.rawsock` are plain library use and
+  move to the `process` and `network` categories; `offensive.revshell` is
+  in `execution` and `offensive.sliver` in `c2`. The ids are unchanged.
 - COMPARISON.md is gone; docs/BENCHMARK.md has the measured numbers
   against GoReSym and how to reproduce them.
 - Breaking for stored hashes: `--fingerprint` hashes what the program's
@@ -490,6 +538,14 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   block also let a static header outside the string table through. A run
   of 16 or more zero bytes is now dropped, counted as `zeros` in
   `Dropped`.
+- `--caps` no longer fires on hello world: `fs.file.rw` matched the
+  `*os.File` itab behind `os.Stdout`, and `proc.syscall` matched
+  `syscall.Syscall`, which every program links. `offensive.revshell`
+  matched shell names against function names and never meant what its
+  name says; it now needs a shell path among the string literals, a call
+  to `os/exec` and a network dial. The cloud, database, container,
+  websocket and Sliver rules looked for package paths in type names, which
+  carry only the package name, and never fired; they match packages now.
 - A Go program with bytes written in front of it was reported as "not an
   ELF, PE or Mach-O file". It is now read in place (see Added). Where it
   cannot be, the reason (`embedded_go_image`) gives its offset, length and

@@ -93,6 +93,24 @@ for literal in &found.literals {
 
 `Literals` also says whether the code was scanned (`code_scanned`), whether calls were read with the register ABI, and how many candidate pairs were dropped and why.
 
+## Capabilities
+
+```rust
+use unstrip::capabilities::{Facts, HitScope, RuleSet};
+
+let facts = Facts::from_binary(&bin)?;
+let mut rules = RuleSet::builtin();
+rules.load_dir(std::path::Path::new("my-rules"))?;
+let report = rules.evaluate(&facts);
+for hit in report.capabilities.iter().filter(|c| c.scope == HitScope::Direct) {
+    println!("{} [{}] {:?}", hit.name, hit.rule_id, hit.evidence);
+}
+```
+
+`Facts` holds what the rules read: function names, named types with their package and exported methods, itabs, modules, build settings, the string literals with the functions that use them, the garble verdict, and `calls`, the standard library functions and packages that code outside the standard library calls directly. Its fields are public, so a caller with its own view of a program (names recovered on a garbled build, only the code reached from `main`) builds one with `Facts::from_symbols` and sets the rest; with `calls` left None every hit counts as direct. It serializes to the JSON `--facts` prints. `capabilities::compute(&facts)` runs the built-in rules.
+
+`RuleSet::evaluate` returns each hit with its rule's id, revision, source, ATT&CK and MBC ids, the block that held, the evidence and its `scope`, and lists under `unevaluated` the rules whose only blocks need relift's facts. `capabilities::parse` reads one rule file; each `Rule` exposes its `blocks`, and a `Block` its `all`, `any` and `none` conditions, so a tool with more facts can evaluate the conditions unstrip skips (`Condition::Winapi`, `Decoded`, `Calls`, `Data`, and `Block::scope`). The format is in [rules/FORMAT.md](../rules/FORMAT.md).
+
 ## The inlined call graph
 
 `unstrip::inline` gives the inlined calls the compiler recorded in `FUNCDATA_InlTree`: one `Node` per physical function, one `Edge` per inlined call site the compiler kept.
@@ -173,7 +191,8 @@ Inside unstrip, `funcsig::with_sources` merges the reflection and table signatur
 | `--reflect-names` | `garble::recover_reflect_names` |
 | `--diff` | `diff::compute`, `diff::pair` |
 | `--format goresym` | `goresym::document` |
-| `--caps`, `--capabilities` | `capabilities::compute` |
+| `--caps`, `--capabilities` | `capabilities::RuleSet::evaluate`, `capabilities::compute` |
+| `--facts` | `capabilities::Facts::from_binary` |
 | `--fingerprint` | `fingerprint::portable` (`--behavioral`: `fingerprint::compute_behavioral`) |
 | `--own` | `origin::OriginIndex` (`of_symbol`, `of_package`, `of_type`), `origin::package_of`, `origin::is_std_package` |
 | `--goroutines` | `goroutines::find_spawns`; `goroutines::closures` and `goroutines::closure_parent` give each closure and `go`/`defer` wrapper with the function it is written in |

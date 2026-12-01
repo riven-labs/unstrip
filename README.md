@@ -96,7 +96,10 @@ $ unstrip featureset --format ghidra > apply.py
 | The program's own code apart from its dependencies | `--own` | by module 1.13 to 1.27; package `main` on all | any |
 | Struct types as a C header | `--format c` | 1.7 to 1.27 | any |
 | A hash of the program's own source, equal across architectures | `--fingerprint` | 1.2 to 1.27 | any |
+| What the program can do, from capability rules | `--caps`, `--rules DIR` | all read | any; linked hits told apart on amd64, arm64, 386, arm, mips, ppc64, riscv64 |
 | Go programs inside a file, memory dumps, minidumps | `--images`, `--image`, `--base`, `--carve` | 1.2 to 1.27 in a file; 1.7 to 1.27 in memory, whose base and map come from the moduledata | any |
+
+`--caps` runs the capability rules in [rules/](./rules/README.md), one TOML file each, which anyone can extend with `--rules DIR`.
 
 "Any" means the table is read whatever the architecture; the integration tests cover amd64, arm64, 386, 32-bit arm, mips, ppc64, riscv64 and s390x. mips stands for mips, mipsle, mips64 and mips64le, and ppc64 for both byte orders. [docs/USAGE.md](./docs/USAGE.md) says for each mode what it was checked against: `reflect` for types, the runtime and DWARF for inlined frames, DWARF for the standard library signatures, the compiler's own output for string literals, and `go tool objdump` and the compiler's relocations for the code scanners.
 

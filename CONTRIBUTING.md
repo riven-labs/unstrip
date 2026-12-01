@@ -40,6 +40,10 @@ cargo test
 
 Requirements: Rust 1.85 or newer, Go 1.18 or newer on `$PATH` for the integration fixtures.
 
+## Capability rules
+
+The rules `--caps` runs are data files under `rules/`. [rules/CONTRIBUTING.md](./rules/CONTRIBUTING.md) says how to write one, build its fixture and record its facts; `cargo test --test rules` checks them.
+
 ## Refreshing the standard library signatures
 
 `unstrip-stdlib/signatures.txt` is generated; do not edit it by hand. It lives in its own crate, `unstrip-stdlib`, under the Apache License 2.0 only, because it is derived from Ghidra's data; unstrip uses it through the default `stdlib-signatures` feature. To rebuild it from a newer Ghidra (its Go API snapshots in `Ghidra/Features/Base/data/typeinfo/golang/`):

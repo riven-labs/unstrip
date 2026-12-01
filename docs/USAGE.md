@@ -308,25 +308,47 @@ Checked against the literals the compiler emitted (`go build -a -gcflags=all=-S`
 
 ### `--caps` (`--capabilities`)
 
-Matches the recovered types, itabs and function names against a fixed rule set (39 rules: HTTP, gRPC, DNS, TLS, X.509, RSA, ECDSA, AES, AWS, GCP, Azure and Kubernetes clients, Docker and containerd, SQL and other databases, JSON, protobuf and YAML, file and process operations, raw sockets, shell execution, Sliver) and reports what the binary links. The text output shows up to three pieces of evidence per match; `--format json` up to five.
+Runs the capability rules over what the binary carries: the modules and build settings in its build info, its package and function names, named types, itabs, method sets and the string literals its code uses. The rules are TOML files, 68 of them built in (network, crypto, cloud, database and container clients, file and process operations, screen capture, WMI, scheduled tasks, browser credential stores, wallets, the Run key, system and process discovery, CLR hosting, direct system calls, Sliver and more); [rules/README.md](../rules/README.md) lists where they live and [rules/FORMAT.md](../rules/FORMAT.md) describes the format.
 
 ```
 $ unstrip beacon.linux-amd64.stripped --caps
+note: 3 rule blocks read facts only relift has and went unevaluated: collection.clipboard (match 2), collection.screen.capture (match 2), offensive.revshell (match 2)
 [crypto]
-  TLS client/server [crypto.tls]
-      []struct { key string; elem func(string, *tls.Conn) http.RoundTripper }
-      []tls.Certificate
-      []struct { key string; elem *tls.Certificate }
-...
+  AES [crypto.aes] C0027
+      crypto/aes.NewCipher
+      crypto/cipher.NewGCM
+      crypto/cipher.NewCBCDecrypter
+  AEAD cipher (interface) [iface.crypto.aead]
+      cipher.AEAD, *cipher.gcmFallback
+      cipher.AEAD, *chacha20poly1305.chacha20poly1305
+      cipher.AEAD, *gcm.GCM
 [network]
-  HTTP client [net.http.client]
-      []struct { key *http.Request; elem context.CancelCauseFunc }
-      []*http.Request
-      func(*http.Request)
-...
+  network connection (net.Conn) [iface.net.conn]
+      net.Conn, *net.IPConn
+      net.Conn, *net.TCPConn
+      net.Conn, *net.UDPConn
+  DNS [net.dns] C0011
+      net.(*Resolver).LookupHost
+      net.(*Resolver).LookupPort
+  HTTP client [net.http.client] C0002
+      net/http.NewRequestWithContext
+[serialization]
+  JSON encoding [serde.json]
+      encoding/json.Marshal
+linked through the standard library only: crypto.ecdsa, crypto.rsa, crypto.tls, crypto.x509, iface.crypto.block, fs.dir.walk, fs.file.rw, net.tcp, net.udp
 ```
 
-Rules match on names, so they report what the binary links, not what it runs: RSA and ECDSA fire on any program that uses `crypto/tls`, as above. On a garbled build the hashed names hide most framework rules (the Sliver rule does not fire on a garbled Sliver implant).
+Each hit names its rule id and its ATT&CK and MBC ids, with up to three pieces of evidence (five in JSON). A hit is linked when all its evidence is standard library code that only the standard library calls: beacon makes HTTPS requests, so it links RSA, ECDSA and X.509 through `crypto/tls` without calling them, while it calls AES-GCM itself. Linked hits are listed on the last line. The call graph decides this, on amd64, arm64, 386, arm, mips, ppc64 and riscv64; on other architectures every hit counts as direct.
+
+Rules match what the binary links, not what it runs. Some rule blocks read facts only relift has (decoded literals, resolved Windows APIs, calls with constant arguments, data regions, own-code or reachability scopes); unstrip skips them and says so in one line on stderr. On a garbled build the hashed names and the missing module list hide most rules; rules on method sets and string literals still fire (the Sliver rule fires on a garbled Sliver implant through the method set of its message envelope), and stderr says how little is left.
+
+`--rules DIR` reads more rules from a directory, recursively, apart from a `tests` directory at its top, and a rule there replaces a built-in one with the same id. It can be given more than once. A rule that does not read stops the run with its file and line.
+
+In JSON (`--format json`) each hit has `rule_id`, `name`, `category`, `revision`, `source` (`builtin` or the rule file's path), `scope` (`direct` or `linked`), `attack`, `mbc`, `match` (the block that held, from 1) and `evidence`; `unevaluated` lists the rules none of whose readable blocks held but which have blocks only relift evaluates, with the block numbers and the keys they need.
+
+### `--facts`
+
+Prints the facts the capability rules read, as JSON: function names, named types with their package and exported methods, itabs with their method names, modules, the main module, build settings, string literals with the functions that use them, the garble verdict, and the standard library functions and packages that code outside the standard library calls directly. The rule tests record these, and a rule can be checked against them without the binary.
 
 ### `--reflect-names`
 

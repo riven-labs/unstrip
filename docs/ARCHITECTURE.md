@@ -19,6 +19,8 @@ The other fixed-width architectures share one instruction model (`disasm/risc.rs
 None of them builds an address in one instruction: Go's assemblers emit an upper part (`LUI`, `ADDIS` from zero, `AUIPC`) and an `ADD` or an access that adds the low bits, or on arm load it from a literal pool after the function, and the model follows a value from the upper part to the instruction that completes it.
 Decoding a function drops arm's literal-pool words, runs the instruction in a mips branch delay slot before the branch, and joins a riscv64 `AUIPC` and `JALR` into one call.
 
+Capability rules (`--caps`) run last, over facts gathered from the passes above: names, named types, itabs, the build info's modules and settings, the string literals and the call graph. The rules are TOML files under `rules/`, embedded at build time by `build.rs`; `src/capabilities/` parses and checks them, and evaluates each block of conditions with no code in the rule files. The call graph decides whether a hit is direct or linked: a standard library function or package counts as the program's only when code outside the standard library calls it directly.
+
 ## Untrusted input
 
 unstrip is pointed at malware and other hostile files, so the parsers assume the input lies.
