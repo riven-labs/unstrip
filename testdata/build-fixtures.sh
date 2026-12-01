@@ -274,6 +274,46 @@ else
     echo "go1.15.15 not installed; skipping strlits.go115.linux-amd64.stripped"
 fi
 
+# featureset.go and strlits.go for the other architectures the code scanners
+# read: 32-bit arm (GOARM=7, and GOARM=5 as arm5), mips, mipsle, mips64,
+# mips64le, ppc64, ppc64le and riscv64. featureset.linux-mips.stripped is
+# built above.
+for spec in arm:GOARM=7:arm arm:GOARM=5:arm5 mips:: mipsle:: mips64:: mips64le:: \
+    ppc64:: ppc64le:: riscv64::; do
+    goarch=${spec%%:*}
+    rest=${spec#*:}
+    setting=${rest%%:*}
+    tag=${rest#*:}
+    tag=${tag:-$goarch}
+    for prog in featureset strlits; do
+        out="$prog.linux-$tag.stripped"
+        if [ "$out" = featureset.linux-mips.stripped ]; then
+            continue
+        fi
+        echo "building $out (linux/$goarch $setting)"
+        env $setting GOOS=linux GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off \
+            "$GO" build -ldflags='-s -w' -o "$out" $prog.go
+    done
+done
+
+# strlits.go with the last releases before the register ABI on ppc64 (Go
+# 1.17) and riscv64 (Go 1.18), where arguments go on the stack, from
+# ~/sdk/goX.Y.Z. Same optional-skip contract.
+for target in 1.17.13:ppc64le 1.18.10:riscv64; do
+    version=${target%%:*}
+    goarch=${target#*:}
+    sdk="$HOME/sdk/go$version"
+    tag=go$(echo "$version" | awk -F. '{print $1 $2}')
+    out="strlits.$tag.linux-$goarch.stripped"
+    if [ ! -x "$sdk/bin/go" ] && [ ! -x "$sdk/bin/go.exe" ]; then
+        echo "go$version not installed; skipping $out"
+        continue
+    fi
+    echo "building $out (go$version)"
+    GOROOT=$sdk GOOS=linux GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off \
+        "$sdk/bin/go" build -ldflags='-s -w' -o "$out" strlits.go
+done
+
 # strlits.go again with Windows releases that keep read-only data inside
 # .text (Go 1.10 and older have no .rdata), for literal and run recovery
 # there. A release comes from ~/sdk/goX.Y.Z; Go 1.4 and older build only for

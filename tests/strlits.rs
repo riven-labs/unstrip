@@ -106,10 +106,7 @@ const IN_GLOBALS: [&str; 4] = [
 fn check_strlits(name: &str) -> Option<Literals> {
     let bin = fixture(name)?;
     let report = recover(&bin);
-    assert!(
-        report.code_scanned,
-        "{name}: amd64, arm64 and 386 are scanned"
-    );
+    assert!(report.code_scanned, "{name}: the code is scanned");
     check_invariants(&bin, &report);
     for (text, function) in USED_BY {
         assert!(
@@ -206,6 +203,51 @@ fn literals_with_odd_bytes_keep_them() {
 fn linux_386_literals_match_the_source() {
     if let Some(report) = check_strlits("strlits.linux-386.stripped") {
         assert!(!report.register_abi, "386 passes arguments on the stack");
+    }
+}
+
+/// The other architectures the code scanners read, and whether their Go
+/// 1.26 builds pass arguments in registers: ppc64 from Go 1.18, riscv64
+/// from Go 1.19, arm and mips never.
+const OTHER_ARCHES: [(&str, bool); 9] = [
+    ("arm", false),
+    ("arm5", false),
+    ("mips", false),
+    ("mipsle", false),
+    ("mips64", false),
+    ("mips64le", false),
+    ("ppc64", true),
+    ("ppc64le", true),
+    ("riscv64", true),
+];
+
+#[test]
+fn other_architectures_literals_match_the_source() {
+    for (tag, register_abi) in OTHER_ARCHES {
+        let name = format!("strlits.linux-{tag}.stripped");
+        if let Some(report) = check_strlits(&name) {
+            assert_eq!(report.register_abi, register_abi, "{name}");
+            // ABI0 passes `memequal(a, b, size)` on the stack, `b` and
+            // `size` in adjacent words, so the comparisons pair there too.
+            for text in COMPARED_IN_CLASSIFY {
+                assert!(
+                    users(&report, text).iter().any(|f| f == "main.classify"),
+                    "{name}: classify compares with {text:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ppc64_and_riscv64_before_the_register_abi_pair_through_stack_stores() {
+    for name in [
+        "strlits.go117.linux-ppc64le.stripped",
+        "strlits.go118.linux-riscv64.stripped",
+    ] {
+        if let Some(report) = check_strlits(name) {
+            assert!(!report.register_abi, "{name} passes arguments on the stack");
+        }
     }
 }
 
