@@ -1342,7 +1342,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let facts = unstrip::capabilities::Facts::from_binary(&bin)?;
         if args.facts {
             match args.format {
-                OutFormat::Json => write_json(&mut out, &facts)?,
+                OutFormat::Json | OutFormat::Text => write_json(&mut out, &facts)?,
                 f => return Err(format!("--facts writes JSON, not --format {:?}", f).into()),
             }
             out.flush()?;

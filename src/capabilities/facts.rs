@@ -15,7 +15,7 @@ use crate::moduledata::ModuleData;
 use crate::origin::{is_std_package, package_of};
 use crate::pclntab::{Function, Pclntab};
 use crate::strings::Origin;
-use crate::types::Type;
+use crate::types::{KindData, Type};
 use crate::xrefs::CallEdge;
 
 /// The `schema` of a serialized [`Facts`].
@@ -129,15 +129,25 @@ impl Facts {
         names.sort_unstable();
         names.dedup();
 
+        // A method with a pointer receiver is in the method table of `*T`,
+        // which is not a named type: give it to `T`.
+        let mut pointer_methods: HashMap<u64, Vec<&str>> = HashMap::new();
+        for t in types {
+            if let KindData::Pointer { elem } = t.kind_data {
+                let names = t.methods.iter().map(|m| m.name.as_str());
+                pointer_methods.entry(elem).or_default().extend(names);
+            }
+        }
         let mut type_facts: Vec<TypeFact> = types
             .iter()
             .filter(|t| t.named && !t.pkg_path.is_empty())
             .map(|t| {
-                let mut methods: Vec<String> = t
-                    .methods
-                    .iter()
-                    .map(|m| m.name.clone())
+                let own = t.methods.iter().map(|m| m.name.as_str());
+                let through_pointer = pointer_methods.get(&t.addr).into_iter().flatten().copied();
+                let mut methods: Vec<String> = own
+                    .chain(through_pointer)
                     .filter(|m| super::rule::is_exported(m))
+                    .map(str::to_string)
                     .collect();
                 methods.sort_unstable();
                 methods.dedup();
