@@ -7,9 +7,11 @@
 //! page and offset an `ADRP` pair builds on arm64. Those are the bytes that
 //! change when the linker places code and data elsewhere, which is what a
 //! different garble seed does: every hashed name has a new length and sort
-//! position, so strings, types and functions move. The offset of a stack slot
-//! is zeroed too: the compiler breaks ties in a frame's layout by the names
-//! of its variables, which garble renames. A branch inside the function keeps
+//! position, so strings, types and functions move. On 32-bit arm, mips,
+//! ppc64 and riscv64 the upper part of an address and the low bits that
+//! complete it are zeroed, and an arm literal pool is left out. The offset
+//! of a stack slot is zeroed too: the compiler breaks ties in a frame's
+//! layout by the names of its variables, which garble renames. A branch inside the function keeps
 //! its displacement, which depends only on the function's own code.
 //!
 //! The shape fingerprint hashes the opcodes alone, with immediates and
@@ -20,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::disasm::{self, arm64, x86};
+use crate::disasm::{self, arm64, risc, x86};
 use crate::error::Error;
 use crate::gobin::{Arch, GoBinary, SectionKind};
 use crate::pclntab::Pclntab;
@@ -63,14 +65,13 @@ pub struct CodeFacts {
     pub functions: HashMap<u64, FunctionCode>,
 }
 
-/// Reads the code of every function in the table. amd64, arm64 and 386
-/// only, little-endian.
+/// Reads the code of every function in the table: amd64, arm64 and 386
+/// (little-endian), 32-bit arm, mips, mips64, ppc64 and riscv64.
 pub fn read_code(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<CodeFacts> {
-    if !bin.little_endian {
-        return Err(Error::Diff(
-            "code is read on little-endian binaries only".into(),
-        ));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Diff(reason));
     }
+    let isa = risc::Isa::of(bin.arch);
     let images = image_ranges(bin);
     let entries: HashSet<u64> = pcln.functions()?.iter().map(|f| f.address).collect();
     let ptr_size = bin.pointer_size();
@@ -94,6 +95,15 @@ pub fn read_code(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<CodeFacts> {
         Some(value)
     };
     let mut facts = CodeFacts::default();
+    if let Some(isa) = isa {
+        let pool_word = |addr: u64, width: u8| risc::read_word(bin, addr, usize::from(width));
+        risc::each_function(bin, pcln, isa, |func, insns| {
+            let end = func.address.saturating_add(func.size.unwrap_or(0));
+            let res = risc_function(isa, insns, (func.address, end), &pool_word, &resolve);
+            facts.functions.insert(func.address, res);
+        })?;
+        return Ok(facts);
+    }
     match bin.arch {
         Arch::X86_64 => disasm::each_function_amd64(bin, pcln, |func, code, insns| {
             let res = x86_function(code, func.address, insns, false, &images, &resolve);
@@ -117,7 +127,8 @@ pub fn read_code(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<CodeFacts> {
         }
         other => {
             return Err(Error::Diff(format!(
-                "code is not read on {}; only amd64, arm64 and 386",
+                "code is not read on {}; only amd64, arm64, 386, arm, mips, mips64, ppc64 and \
+                 riscv64",
                 other.as_str()
             )))
         }
@@ -537,6 +548,144 @@ fn arm64_function(code: &[u8], start: u64, resolve: &dyn Fn(u64) -> Option<u64>)
         exact: exact.finish(),
         shape: shape.finish(),
         instructions: body_len,
+        references,
+    }
+}
+
+/// [`arm64_function`] for the architectures [`risc`] decodes: the fields
+/// that hold an upper part and the low bits completing it, a call's or an
+/// outgoing jump's target, a stack offset, and a PC-relative data address
+/// are zeroed. An arm literal pool is left out of both fingerprints; the
+/// addresses in it still name the functions it refers to.
+fn risc_function(
+    isa: risc::Isa,
+    insns: &[(u64, risc::Insn)],
+    (start, end): (u64, u64),
+    pool_word: &dyn Fn(u64, u8) -> Option<u64>,
+    resolve: &dyn Fn(u64) -> Option<u64>,
+) -> FunctionCode {
+    use risc::Kind;
+
+    let inside = |addr: u64| start <= addr && addr < end;
+    let sp = isa.sp();
+    let mut shape = Fnv::default();
+    let mut normalized: Vec<(u64, u8)> = Vec::with_capacity(insns.len());
+    let mut references = Vec::new();
+    // The upper part each register holds until an instruction completes it
+    // or writes the register.
+    let mut uppers: [Option<u64>; 32] = [None; 32];
+    // The last load since the last call, which an interface call through a
+    // register most likely took its method from.
+    let mut last_load: Option<usize> = None;
+
+    for &(_, insn) in insns {
+        let imm = insn.imm_bits;
+        let mut bits = insn.bits;
+        let mut named = None;
+        let mut upper = None;
+        let base_upper = |base: u8| uppers[base as usize % 32];
+        match insn.kind {
+            Kind::Call {
+                target: Some(target),
+            } => {
+                bits &= !imm;
+                named = Some(target);
+            }
+            Kind::Jump {
+                target: Some(target),
+                ..
+            } if !inside(target) => {
+                bits &= !imm;
+                named = Some(target);
+            }
+            Kind::Call { target: None } => {
+                if let Some(load) = last_load.take() {
+                    let (load_bits, _) = normalized[load];
+                    let (_, load_insn) = insns[load];
+                    normalized[load].0 = load_bits & !load_insn.imm_bits;
+                }
+            }
+            Kind::Const {
+                dst, value, part, ..
+            } => {
+                if part != risc::Part::Number {
+                    bits &= !imm;
+                    upper = Some((dst, value));
+                }
+                if part == risc::Part::Address {
+                    named = Some(value);
+                }
+            }
+            Kind::AddBase { dst, src, base } => {
+                upper = base_upper(src).map(|v| (dst, v.wrapping_add(base)));
+            }
+            Kind::AddImm { src, imm: low, .. } => {
+                if let Some(value) = base_upper(src) {
+                    bits &= !imm;
+                    named = Some(value.wrapping_add(low));
+                } else if src == sp {
+                    bits &= !imm;
+                }
+            }
+            Kind::Load { base, offset, .. }
+            | Kind::LoadFp { base, offset, .. }
+            | Kind::Store { base, offset, .. } => {
+                if let Some(value) = base_upper(base) {
+                    bits &= !imm;
+                    named = Some(value.wrapping_add(offset as u64));
+                } else if base == sp {
+                    bits &= !imm;
+                } else if matches!(insn.kind, Kind::Load { .. }) {
+                    last_load = Some(normalized.len());
+                }
+            }
+            Kind::LoadAt { addr, width, .. } => {
+                if inside(addr) {
+                    named = pool_word(addr, width);
+                } else {
+                    bits &= !imm;
+                    named = Some(addr);
+                }
+            }
+            Kind::StoreAt { addr, .. } | Kind::LoadFpAt { addr } => {
+                bits &= !imm;
+                named = Some(addr);
+            }
+            _ => (),
+        }
+        let writes = insn.kind.writes();
+        for (r, slot) in uppers.iter_mut().enumerate() {
+            if writes & (1 << r) != 0 {
+                *slot = None;
+            }
+        }
+        if let Some((dst, value)) = upper {
+            uppers[dst as usize % 32] = Some(value);
+        }
+        if matches!(insn.kind, Kind::Call { .. }) {
+            last_load = None;
+        }
+        if let Some(addr) = named {
+            if let (false, Some(entry)) = (inside(addr), resolve(addr)) {
+                references.push(entry);
+            }
+        }
+        shape.byte(insn.len);
+        shape.bytes(&(insn.bits & !imm).to_le_bytes());
+        normalized.push((bits, insn.len));
+    }
+
+    let mut exact = Fnv::default();
+    for (bits, len) in &normalized {
+        exact.byte(*len);
+        exact.bytes(&bits.to_le_bytes());
+    }
+    references.sort_unstable();
+    references.dedup();
+    FunctionCode {
+        exact: exact.finish(),
+        shape: shape.finish(),
+        instructions: normalized.len(),
         references,
     }
 }
