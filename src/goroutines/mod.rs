@@ -23,6 +23,12 @@
 //! 1.17 and earlier pass the argument size before it), so its slot is read
 //! from the spawner's argument size in the function table.
 //!
+//! 32-bit arm and mips pass it the same way, past the saved link register
+//! at the bottom of the frame, as do ppc64 before Go 1.18 and riscv64
+//! before Go 1.19; from those releases ppc64 and riscv64 pass it in the
+//! first argument register. The funcval's address is built as everywhere
+//! on those architectures (see [`crate::disasm::risc`]).
+//!
 //! When pattern matching fails (the LEA isn't where we expect it, the
 //! funcval isn't in a section we can read, etc.) we still emit the call
 //! site with `target: None` so the analyst sees how many goroutines the
@@ -30,7 +36,7 @@
 
 use serde::Serialize;
 
-use crate::disasm::{self, arm64, x86};
+use crate::disasm::{self, arm64, risc, x86, Val};
 use crate::error::Error;
 use crate::gobin::{Arch, GoBinary, SectionKind};
 use crate::pclntab::{Function, PcLocation, Pclntab};
@@ -213,17 +219,10 @@ const SPAWNER_NAMES: &[&str] = &[
 ];
 
 pub fn find_spawns(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<GoroutineSpawn>> {
-    if !bin.little_endian {
-        return Err(Error::Goroutines(
-            "only little-endian binaries supported today".into(),
-        ));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Goroutines(reason));
     }
-    if !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
-        return Err(Error::Goroutines(format!(
-            "unsupported arch {:?}; only amd64, arm64 and 386 today",
-            bin.arch
-        )));
-    }
+    let isa = risc::Isa::of(bin.arch);
 
     let functions = pcln.functions()?;
     let by_addr: std::collections::HashMap<u64, &Function> =
@@ -247,6 +246,11 @@ pub fn find_spawns(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<GoroutineSp
     let mut out = Vec::new();
     if bin.arch == Arch::X86 {
         scan_386(bin, &spawner_set, &by_addr, pcln, &mut out)?;
+        resolve_wrappers(bin, pcln, &functions, &spawner_set, &mut out);
+        return Ok(out);
+    }
+    if let Some(isa) = isa {
+        scan_risc(bin, isa, &spawner_set, &by_addr, pcln, &mut out)?;
         resolve_wrappers(bin, pcln, &functions, &spawner_set, &mut out);
         return Ok(out);
     }
@@ -521,6 +525,182 @@ fn scan_386(
                     }
                     if mem_write.is_some() {
                         stack.clear();
+                    }
+                }
+            }
+        }
+    })?;
+    Ok(())
+}
+
+/// 32-bit arm, mips, ppc64 and riscv64: every function decoded from its
+/// entry. The funcval is in the first argument register under the register
+/// ABI (ppc64 from Go 1.18, riscv64 from Go 1.19), and otherwise the
+/// spawner's last stack argument, read as on 386 past the words the
+/// architecture reserves at the bottom of the frame. Within a basic block a
+/// register tracks the address `LUI` and `ADDIU`, `ADDIS` and `ADDI`,
+/// `AUIPC` and `ADDI`, or an arm literal-pool load builds, and a store to
+/// the stack carries it to its slot.
+fn scan_risc(
+    bin: &GoBinary,
+    isa: risc::Isa,
+    spawners: &std::collections::HashMap<u64, &'static str>,
+    by_addr: &std::collections::HashMap<u64, &Function>,
+    pcln: &Pclntab<'_>,
+    out: &mut Vec<GoroutineSpawn>,
+) -> Result<()> {
+    use risc::{Kind, Mem, Src};
+
+    let register_abi = risc::register_abi(bin, pcln, isa);
+    let ps = bin.pointer_size() as i64;
+    let fixed = isa.fixed_frame();
+    let fallback_slot = fixed + if pcln.is_go118_or_later() { 0 } else { ps };
+    let slots: std::collections::HashMap<u64, i64> = spawners
+        .keys()
+        .map(|&addr| {
+            let args = pcln
+                .func_entry_at(addr)
+                .and_then(|entry| pcln.func_fields(&entry))
+                .map(|fields| i64::from(fields.args));
+            let slot = match args {
+                Some(args) if args >= ps => fixed + args - ps,
+                _ => fallback_slot,
+            };
+            (addr, slot)
+        })
+        .collect();
+    let sp = isa.sp();
+
+    risc::each_function(bin, pcln, isa, |func, insns| {
+        let start = func.address;
+        // The function's whole span, literal pool included.
+        let end = start.saturating_add(func.size.unwrap_or(0));
+        let labels: std::collections::HashSet<u64> = insns
+            .iter()
+            .filter_map(|&(_, insn)| match insn.kind {
+                Kind::Jump {
+                    target: Some(t), ..
+                } if start <= t && t < end => Some(t),
+                _ => None,
+            })
+            .collect();
+        let mut regs = [Val::Unknown; 32];
+        let mut stack: std::collections::HashMap<i64, Val> = std::collections::HashMap::new();
+        for &(pc, insn) in insns {
+            if labels.contains(&pc) {
+                regs = [Val::Unknown; 32];
+                stack.clear();
+            }
+            match insn.kind {
+                Kind::Store {
+                    base,
+                    offset,
+                    src,
+                    width,
+                    writeback,
+                } => {
+                    if base == sp {
+                        let val = match src {
+                            Src::Reg(r) => risc::settle(regs[r as usize % 32]),
+                            Src::Zero => Val::Imm(0),
+                            Src::Unknown => Val::Unknown,
+                        };
+                        stack.retain(|&slot, _| {
+                            slot + ps <= offset || offset + i64::from(width) <= slot
+                        });
+                        if i64::from(width) == ps {
+                            stack.insert(offset, val);
+                        }
+                    }
+                    if writeback {
+                        regs[base as usize % 32] = Val::Unknown;
+                        if base == sp {
+                            stack.clear();
+                        }
+                    }
+                }
+                Kind::Call { target } => {
+                    if let Some(&spawner_name) = target.and_then(|t| spawners.get(&t)) {
+                        let funcval = if register_abi {
+                            isa.abi().first().map(|&r| regs[r as usize])
+                        } else {
+                            target
+                                .and_then(|t| slots.get(&t))
+                                .and_then(|slot| stack.get(slot))
+                                .copied()
+                        };
+                        let (target_addr, target_name, resolution) = match funcval {
+                            Some(Val::Addr {
+                                target: funcval, ..
+                            }) => match risc::read_word(bin, funcval, ps as usize) {
+                                Some(entry_pc) => {
+                                    let name = by_addr.get(&entry_pc).map(|f| f.name.clone());
+                                    (Some(entry_pc), name, Resolution::Resolved)
+                                }
+                                None => (None, None, Resolution::FuncvalUnmapped),
+                            },
+                            _ => (None, None, Resolution::NoLeaPattern),
+                        };
+                        let (file, line) = pcln.pc_position(pc);
+                        let location = pcln.pc_location(pc);
+                        out.push(GoroutineSpawn {
+                            call_site: pc,
+                            spawner: spawner_name.to_string(),
+                            target_addr,
+                            target_name,
+                            file,
+                            line,
+                            resolution,
+                            location,
+                            wrapped_addr: None,
+                            wrapped_name: None,
+                        });
+                    }
+                    regs = [Val::Unknown; 32];
+                    stack.clear();
+                }
+                Kind::Jump { .. } | Kind::Ret => {
+                    regs = [Val::Unknown; 32];
+                    stack.clear();
+                }
+                Kind::Other { writes, mem } => {
+                    for (r, reg) in regs.iter_mut().enumerate() {
+                        if writes & (1 << r) != 0 {
+                            *reg = Val::Unknown;
+                        }
+                    }
+                    if writes & (1 << sp) != 0 || mem == Mem::Unknown || mem == Mem::Base(sp) {
+                        stack.clear();
+                    }
+                }
+                Kind::Load {
+                    dst,
+                    base,
+                    writeback,
+                    ..
+                } => {
+                    regs[dst as usize % 32] = Val::Unknown;
+                    if writeback {
+                        regs[base as usize % 32] = Val::Unknown;
+                    }
+                }
+                kind => {
+                    let pool = |addr, width| risc::pool_value(bin, (start, end), addr, width, pc);
+                    let read = |r: u8| regs[r as usize % 32];
+                    match risc::value(isa, pc, kind, read, pool) {
+                        Some((dst, val)) => {
+                            if dst == sp {
+                                stack.clear();
+                            }
+                            regs[dst as usize % 32] = val;
+                        }
+                        None => {
+                            for (r, reg) in regs.iter_mut().enumerate() {
+                                if kind.writes() & (1 << r) != 0 {
+                                    *reg = Val::Unknown;
+                                }
+                            }
+                        }
                     }
                 }
             }
