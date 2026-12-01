@@ -3118,7 +3118,7 @@ fn note_capability_limits(
         let count: usize = report.unevaluated.iter().map(|u| u.blocks.len()).sum();
         let blocks = if count == 1 { "block" } else { "blocks" };
         eprintln!(
-            "note: {count} rule {blocks} not evaluated, they read facts only relift has: {}",
+            "note: {count} rule {blocks} read facts only relift has and went unevaluated: {}",
             names.join(", ")
         );
     }
