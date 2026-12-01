@@ -45,7 +45,7 @@ use crate::gobin::{Arch, GoBinary, Section, SectionKind};
 use crate::pclntab::Pclntab;
 use crate::Result;
 
-use crate::disasm::{arm64, function_code, x86};
+use crate::disasm::{arm64, function_code, x86, Val};
 
 /// One string literal, its bytes, and everything in the binary proven to
 /// use it.
@@ -731,18 +731,6 @@ fn section_bytes<'a>(bin: &'a GoBinary, section: &Section) -> Option<&'a [u8]> {
     bin.bytes.get(section.file_offset..end)
 }
 
-/// The value a register or a stored word holds, as far as the scan knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Val {
-    Unknown,
-    /// An address, loaded at `pc`.
-    Addr {
-        target: u64,
-        pc: u64,
-    },
-    Imm(u64),
-}
-
 /// The base of a stored word: a register at one of its definitions (plus an
 /// index register at one of its definitions, and the scale), or an
 /// absolute address.
@@ -930,7 +918,7 @@ impl<'a> Walk<'a> {
         let at = match val {
             Val::Addr { .. } => disp,
             Val::Imm(_) => disp - step,
-            Val::Unknown => return,
+            Val::Unknown | Val::Upper { .. } => return,
         };
         if let (Some(&Val::Addr { target, pc }), Some(&Val::Imm(len))) =
             (words.get(&(base, at)), words.get(&(base, at + step)))
@@ -1394,7 +1382,7 @@ fn arm64_registers(walk: &mut Walk<'_>, pc: u64, kind: arm64::Kind) {
                     Val::Addr { target, pc: at }
                 }
                 (_, Val::Imm(v)) => Val::Imm(v.wrapping_add(imm)),
-                (_, Val::Unknown) => Val::Unknown,
+                (_, Val::Unknown | Val::Upper { .. }) => Val::Unknown,
             };
             walk.write_reg(dst, val);
         }

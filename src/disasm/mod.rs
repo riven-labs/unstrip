@@ -1,7 +1,13 @@
 //! Instruction decoding for the code scanners: x86 in its amd64 and 386
-//! modes, and AArch64. Each decoder models only what the scanners read.
+//! modes, AArch64, and through [`risc`] 32-bit arm, mips, ppc64 and
+//! riscv64. Each decoder models only what the scanners read.
 
+pub(crate) mod arm;
 pub(crate) mod arm64;
+pub(crate) mod mips;
+pub(crate) mod ppc64;
+pub(crate) mod risc;
+pub(crate) mod riscv64;
 pub(crate) mod x86;
 
 use crate::gobin::{GoBinary, SectionKind};
@@ -75,4 +81,42 @@ fn each_function_x86(
         visit(&func, code, &insns);
     }
     Ok(())
+}
+
+/// The value a register or a stored word holds, as far as a scan knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Val {
+    Unknown,
+    /// An address, loaded at `pc` (the first instruction that built it).
+    Addr {
+        target: u64,
+        pc: u64,
+    },
+    Imm(u64),
+    /// The upper bits of an address or of a constant (`LUI`, `ADDIS`,
+    /// `AUIPC`), set at `pc`; the instruction that adds the low bits says
+    /// which. See [`risc`].
+    Upper {
+        value: u64,
+        pc: u64,
+        pc_relative: bool,
+    },
+}
+
+/// The architectures the code scanners read, as GOARCH names them.
+pub(crate) const SCANNED: &str =
+    "amd64, arm64, 386, arm, mips, mipsle, mips64, mips64le, ppc64, ppc64le and riscv64";
+
+/// Why the code scanners do not read `bin`, or None when they do.
+pub(crate) fn unscanned(bin: &GoBinary) -> Option<String> {
+    use crate::gobin::Arch;
+
+    let x86_or_arm64 = matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86);
+    if risc::Isa::of(bin.arch).is_some() || (x86_or_arm64 && bin.little_endian) {
+        return None;
+    }
+    Some(format!(
+        "no instruction scanner for {}; {SCANNED} are read",
+        bin.arch.as_str()
+    ))
 }
