@@ -10,8 +10,10 @@
 //! - **Scanner 1**: direct `CALL rel32` (opcode 0xE8) sites on amd64
 //!   and 386, `BL` on arm64, whose resolved target matches the
 //!   requested address. Covers 80-90% of call sites on a typical Go
-//!   build. On 386 each function is decoded from its entry instead of
-//!   swept byte by byte.
+//!   build. On 386, 32-bit arm, mips, ppc64 and riscv64 each function
+//!   is decoded from its entry instead of swept byte by byte; the call
+//!   is `BL` on arm and ppc64, `JAL` on mips, and `JAL`, or `AUIPC` with
+//!   `JALR`, on riscv64.
 //! - **Scanner 2**, amd64 and arm64: calls through a method slot of a
 //!   known itab. On amd64 that is `CALL [rip+disp32]` landing on the
 //!   slot, a form stock Go output does not use. On arm64 each function
@@ -27,7 +29,7 @@
 
 use serde::Serialize;
 
-use crate::disasm::{self, x86};
+use crate::disasm::{self, risc, x86};
 use crate::error::Error;
 use crate::gobin::{Arch, GoBinary, SectionKind};
 use crate::itabs::Itab;
@@ -91,11 +93,13 @@ pub enum CallKind {
     },
 }
 
-/// Find every call site that targets `target` on amd64, arm64 or 386;
+/// Find every call site that targets `target` on amd64, arm64, 386, arm,
+/// mips, mips64, ppc64 or riscv64;
 /// other architectures return an error (the encodings are arch-specific
-/// and we don't ship a fake answer). On 386 every function is decoded
-/// from its entry and only direct calls are reported: there is no
-/// indirect-itab scan, and a [`Target::ItabMethod`] is an error.
+/// and we don't ship a fake answer). On 386, 32-bit arm, mips, ppc64 and
+/// riscv64 every function is decoded from its entry and only direct calls
+/// are reported: there is no indirect-itab scan, and a
+/// [`Target::ItabMethod`] is an error.
 ///
 /// `itabs` is the recovered itab table (pass an empty slice if
 /// moduledata could not be located; Scanner 2's indirect-itab
@@ -108,19 +112,42 @@ pub fn find(
     itabs: &[Itab],
     target: &Target,
 ) -> Result<Vec<CallSite>> {
-    if !bin.little_endian {
-        return Err(Error::Xrefs(
-            "callsites scan is little-endian only today".into(),
-        ));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Xrefs(reason));
     }
-    if !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
-        return Err(Error::Xrefs(format!(
-            "callsites scan supports amd64, arm64 and 386 today; got {:?}",
-            bin.arch
-        )));
-    }
+    let isa = risc::Isa::of(bin.arch);
 
     let functions = pcln.functions()?;
+    if let Some(isa) = isa {
+        let target_addr = match target {
+            Target::Function(name) => resolve_function(name, &functions)?,
+            Target::Address(addr) => *addr,
+            Target::ItabMethod { .. } => {
+                return Err(Error::Xrefs(format!(
+                    "indirect-itab call sites are not scanned on {}",
+                    bin.arch.as_str()
+                )))
+            }
+        };
+        let mut out = Vec::new();
+        risc::each_function(bin, pcln, isa, |caller, insns| {
+            for &(pc, insn) in insns {
+                if insn.kind
+                    == (risc::Kind::Call {
+                        target: Some(target_addr),
+                    })
+                {
+                    out.push(CallSite {
+                        call_site: pc,
+                        caller_name: Some(caller.name.clone()),
+                        caller_addr: Some(caller.address),
+                        kind: CallKind::Direct,
+                    });
+                }
+            }
+        })?;
+        return Ok(out);
+    }
     if bin.arch == Arch::X86 {
         let target_addr = match target {
             Target::Function(name) => resolve_function(name, &functions)?,

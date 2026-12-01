@@ -3,8 +3,8 @@
 //! recovered function table.
 //!
 //! This is a fast static analysis: a linear sweep on amd64 and arm64,
-//! every function decoded from its entry on 386, and no taint or alias
-//! analysis. CALLs through
+//! every function decoded from its entry on 386, 32-bit arm, mips, ppc64
+//! and riscv64, and no taint or alias analysis. CALLs through
 //! a register (virtual dispatch, dynamically loaded function pointers)
 //! don't show up here; their destinations are in the itab table for
 //! interface calls and only at runtime for everything else. Direct
@@ -15,7 +15,7 @@
 
 use serde::Serialize;
 
-use crate::disasm::{self, x86};
+use crate::disasm::{self, risc, x86};
 use crate::error::Error;
 use crate::gobin::{Arch, GoBinary, SectionKind};
 use crate::pclntab::{Function, Pclntab};
@@ -33,18 +33,35 @@ pub struct CallEdge {
 }
 
 pub fn find_calls(bin: &GoBinary, pcln: &Pclntab<'_>) -> Result<Vec<CallEdge>> {
-    if !bin.little_endian {
-        return Err(Error::Xrefs(
-            "only little-endian binaries supported today".into(),
-        ));
+    if let Some(reason) = disasm::unscanned(bin) {
+        return Err(Error::Xrefs(reason));
     }
-    if !matches!(bin.arch, Arch::X86_64 | Arch::Aarch64 | Arch::X86) {
-        return Err(Error::Xrefs(format!(
-            "unsupported arch {:?}; only amd64, arm64 and 386 today",
-            bin.arch
-        )));
+    if let Some(isa) = risc::Isa::of(bin.arch) {
+        let functions = pcln.functions()?;
+        let by_addr: std::collections::HashMap<u64, &Function> =
+            functions.iter().map(|f| (f.address, f)).collect();
+        let mut edges = Vec::new();
+        risc::each_function(bin, pcln, isa, |caller, insns| {
+            for &(pc, insn) in insns {
+                let risc::Kind::Call {
+                    target: Some(target),
+                } = insn.kind
+                else {
+                    continue;
+                };
+                if let Some(callee) = by_addr.get(&target) {
+                    edges.push(CallEdge {
+                        call_site: pc,
+                        caller_addr: caller.address,
+                        caller_name: caller.name.clone(),
+                        callee_addr: target,
+                        callee_name: callee.name.clone(),
+                    });
+                }
+            }
+        })?;
+        return Ok(edges);
     }
-
     let functions = pcln.functions()?;
     let by_addr: std::collections::HashMap<u64, &Function> =
         functions.iter().map(|f| (f.address, f)).collect();
