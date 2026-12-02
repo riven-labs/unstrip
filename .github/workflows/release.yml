@@ -4,9 +4,8 @@ name: Release
 # tag (e.g. v1.0.0). It builds four targets in parallel, packages each binary,
 # computes SHA256SUMS, creates a published GitHub release at the given tag with
 # every artifact attached, and publishes unstrip-stdlib and then unstrip to
-# crates.io. It also builds the Python wheels and the source distribution and,
-# once PyPI trusted publishing is set up (see CONTRIBUTING.md), publishes them
-# to PyPI.
+# crates.io. It also builds the Python wheels and the source distribution and
+# publishes them to PyPI.
 
 on:
   workflow_dispatch:
@@ -225,21 +224,14 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # Trusted publishing: PyPI accepts the OIDC token GitHub issues to this job
-  # for riven-labs/unstrip, release.yml and the pypi environment, so no token
-  # is stored. Until the publisher is set up on pypi.org and the repository
-  # variable PYPI_TRUSTED_PUBLISHING is `true`, the job is skipped.
+  # The upload uses the PyPI API token in the repository secret
+  # PYPI_API_TOKEN.
   pypi-publish:
     name: publish to PyPI
     needs: [wheels, sdist]
-    if: vars.PYPI_TRUSTED_PUBLISHING == 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/unstrip/
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -251,3 +243,4 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
+          password: ${{ secrets.PYPI_API_TOKEN }}

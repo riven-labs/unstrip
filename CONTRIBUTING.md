@@ -69,11 +69,7 @@ pytest
 
 ### Publishing to PyPI
 
-The release workflow builds abi3 wheels for Linux x86_64 and aarch64 (manylinux), macOS arm64 and Windows x86_64, and the source distribution, on every run. It publishes them with PyPI trusted publishing, so no token is stored; until the setup below is done, the `publish to PyPI` job is skipped and the rest of the release runs as before. Once, on pypi.org and GitHub:
-
-1. On pypi.org, signed in as the account that will own the project: Account settings, Publishing, "Add a new pending publisher", GitHub tab. PyPI project name `unstrip`, owner `riven-labs`, repository name `unstrip`, workflow name `release.yml`, environment name `pypi`. The first publish creates the project; the pending publisher then becomes its trusted publisher.
-2. In the repository's settings on GitHub, Environments: create `pypi`. Required reviewers or a tag rule on it hold the upload until approved; the workflow creates the environment without them if it does not exist.
-3. In the repository's settings, Secrets and variables, Actions, Variables: add `PYPI_TRUSTED_PUBLISHING` with the value `true`.
+The release workflow builds abi3 wheels for Linux x86_64 and aarch64 (manylinux), macOS arm64 and Windows x86_64, and the source distribution, on every run, and uploads them to PyPI with the API token in the repository secret `PYPI_API_TOKEN`.
 
 PyPI refuses a version it already has, so a release whose version is on PyPI fails that job; bump the version first.
 
