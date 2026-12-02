@@ -86,7 +86,8 @@ jobs:
   # wheel supports and the newest, over fixtures built here.
   python:
     name: python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no Python 3.9 build for setup-python.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +113,7 @@ jobs:
         working-directory: testdata
         env:
           CGO_ENABLED: "0"
+          GOFLAGS: "-trimpath"
         run: |
           GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o methodset.go126.stripped methodset.go
           GOOS=linux GOARCH=amd64 go build -ldflags='-s -w' -o funcinfo.go126.stripped funcinfo.go
