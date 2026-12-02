@@ -1,6 +1,6 @@
 # Using unstrip as a Rust library
 
-Everything the command prints comes from the `unstrip` crate, and each mode has a library call. This page covers the entry points; the full API is on [docs.rs](https://docs.rs/unstrip). It describes the development tree, which becomes the next release: crates.io and docs.rs have 2.0.0 for now.
+Everything the command prints comes from the `unstrip` crate, and each mode has a library call. This page covers the entry points; the full API is on [docs.rs](https://docs.rs/unstrip).
 
 ```toml
 [dependencies]

@@ -7,6 +7,8 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-02
+
 ### Added
 
 - Capability rules are data: one TOML file per rule under `rules/`, built
@@ -136,8 +138,7 @@ Unreleased changes accumulate under `## [Unreleased]` until a tag is cut.
   platform for CPython 3.9 and newer: Linux x86_64 and aarch64 (manylinux),
   macOS arm64, Windows x86_64, and a source distribution. CI builds the wheel
   and runs the pytest suite on Python 3.9 and 3.14; the release workflow
-  builds the wheels and publishes them to PyPI through trusted publishing once
-  it is set up (CONTRIBUTING.md says how).
+  builds the wheels and publishes them to PyPI.
 - Standard library functions get the signature their Go release declares,
   parameter names included, free functions too: `fmt.Sprintf(format
   string, a ...any) string  (stdlib go1.26.0)`. The table,

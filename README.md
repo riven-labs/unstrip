@@ -15,9 +15,9 @@ unstrip recovers function names, source lines, signatures, types and interface t
 cargo install unstrip
 ```
 
-This installs 2.0.0, the version on crates.io. The [releases page](https://github.com/riven-labs/unstrip/releases) has 2.1.0 binaries for Linux (x86_64, aarch64), macOS (arm64) and Windows (x86_64). Everything below describes the development tree, which becomes the next release; a mode or field that 2.1.0 lacks arrives with it.
+This installs 2.2.0. The [releases page](https://github.com/riven-labs/unstrip/releases) has binaries for Linux (x86_64, aarch64), macOS (arm64) and Windows (x86_64).
 
-The Python package installs from PyPI from the next release on:
+The Python package:
 
 ```
 pip install unstrip
@@ -148,21 +148,6 @@ let location = pcln.pc_location(functions[0].address);
 ```
 
 [docs/LIBRARY.md](./docs/LIBRARY.md) has the entry points for each mode, the inlined call graph and the per-function metadata readers.
-
-## Compared with GoReSym, redress and gore
-
-| | unstrip | GoReSym | redress | gore |
-|-|-|-|-|-|
-| Form | CLI, Rust library, Python | CLI | CLI | Go library |
-| Functions, files and lines | Go 1.2+ | Go 1.2+ | Go 1.5+ | Go 1.5+ |
-| Types | Go 1.7+ | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly | Go 1.7+, 1.5 and 1.6 partly |
-| Signatures attached to functions | yes | no | no | no |
-| Ghidra, IDA and Binary Ninja scripts | Ghidra run in CI; IDA and Binary Ninja not run in the tool | yes | no | no |
-| Inlined frames on a PC lookup | yes | not checked | no | no |
-| String literals with the code using them | amd64, arm64, 386, arm, mips, ppc64, riscv64 | no (`-strings` lists values) | not checked | not checked |
-| GoReSym's JSON | `--format goresym` | yes | no | no |
-
-Against GoReSym master `fa3f0577`, `--format goresym` gave the same functions, build info, files and types on 49 builds from Go 1.5 to 1.26. Against its release v3.4.1, on 56 builds of one program from Go 1.2 to 1.27: GoReSym read none of the Go 1.27 builds, garbled or not, and no Go 1.2 to 1.4 Windows build; it read 0 types from the garble builds it did read; and it took a median 952 ms and 190 MB per real Go sample to unstrip's 54 ms and 19 MB. [docs/BENCHMARK.md](./docs/BENCHMARK.md) has the numbers, how to reproduce them, and how to move a GoReSym pipeline to `--format goresym`.
 
 ## Scope and limits
 

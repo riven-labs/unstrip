@@ -11,7 +11,7 @@ unstrip's `--format goresym` writes the JSON document [GoReSym](https://github.c
 
 ## Versions and method
 
-- unstrip: the development tree that becomes 2.2.0, built with `cargo build --release`.
+- unstrip 2.2.0, built with `cargo build --release`.
 - GoReSym: release v3.4.1 (2026-09-14), the Windows binary from its releases page.
 - Machine: Windows 11 x64. Each run is one process; time is wall clock, memory the peak working set, both read by a wrapper around the process.
 - The work is the same on both sides: the whole binary as JSON, `unstrip BIN --format goresym` against `GoReSym -t -d -p BIN` (types, standard library functions, file paths).
